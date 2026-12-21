@@ -67,6 +67,14 @@ function doPost(e) {
       saveDriveBackup_(payload.backup);
     }
 
+    if (
+      payload.screenTimeMinutes !== undefined ||
+      payload.lateNightScreenMinutes !== undefined ||
+      payload.weightKg !== undefined
+    ) {
+      upsertDeviceMetrics_(ss, payload);
+    }
+
     return jsonResponse({
       ok: true,
       syncedAt: new Date().toISOString(),
@@ -80,6 +88,55 @@ function doPost(e) {
       ok: false,
       error: err && err.message ? err.message : String(err),
     });
+  }
+}
+
+function upsertDeviceMetrics_(ss, payload) {
+  var sheet = ss.getSheetByName('Dagleg_skraning');
+  if (!sheet) return;
+
+  var dateKey =
+    payload.dateKey ||
+    Utilities.formatDate(new Date(), 'Atlantic/Reykjavik', 'yyyy-MM-dd');
+
+  var lastRow = sheet.getLastRow();
+  var targetRow = null;
+  if (lastRow >= 2) {
+    var existingDates = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var i = 0; i < existingDates.length; i++) {
+      var rawDate = existingDates[i][0];
+      var key =
+        rawDate instanceof Date
+          ? Utilities.formatDate(rawDate, 'Atlantic/Reykjavik', 'yyyy-MM-dd')
+          : String(rawDate || '').trim().slice(0, 10);
+      if (key === dateKey) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+
+  if (!targetRow) {
+    targetRow = sheet.getLastRow() + 1;
+    sheet.getRange(targetRow, 1).setValue(dateKey);
+  }
+
+  // Column K (11): Þyngd (kg)
+  if (payload.weightKg !== undefined && payload.weightKg !== '') {
+    sheet.getRange(targetRow, 11).setValue(Number(payload.weightKg));
+  }
+  // Column W (23): Skjátími (mín)
+  if (payload.screenTimeMinutes !== undefined && payload.screenTimeMinutes !== '') {
+    sheet.getRange(targetRow, 23).setValue(Number(payload.screenTimeMinutes));
+  }
+  // Column X (24): Kvöldskjátími >22 (mín)
+  if (
+    payload.lateNightScreenMinutes !== undefined &&
+    payload.lateNightScreenMinutes !== ''
+  ) {
+    sheet
+      .getRange(targetRow, 24)
+      .setValue(Number(payload.lateNightScreenMinutes));
   }
 }
 
