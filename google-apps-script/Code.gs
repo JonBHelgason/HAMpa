@@ -91,6 +91,27 @@ function doPost(e) {
   }
 }
 
+function buildDateRowMap_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var dateToRow = {};
+  if (lastRow >= 2) {
+    var displayDates = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+    for (var i = 0; i < displayDates.length; i++) {
+      var key = String(displayDates[i][0] || '').trim().slice(0, 10);
+      if (key && !dateToRow[key]) {
+        dateToRow[key] = i + 2;
+      }
+    }
+  }
+  return dateToRow;
+}
+
+function writeDateKey_(sheet, rowIdx, dateKey) {
+  var cell = sheet.getRange(rowIdx, 1);
+  cell.setNumberFormat('@');
+  cell.setValue(String(dateKey));
+}
+
 function upsertDeviceMetrics_(ss, payload) {
   var sheet = ss.getSheetByName('Dagleg_skraning');
   if (!sheet) return;
@@ -99,26 +120,12 @@ function upsertDeviceMetrics_(ss, payload) {
     payload.dateKey ||
     Utilities.formatDate(new Date(), 'Atlantic/Reykjavik', 'yyyy-MM-dd');
 
-  var lastRow = sheet.getLastRow();
-  var targetRow = null;
-  if (lastRow >= 2) {
-    var existingDates = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < existingDates.length; i++) {
-      var rawDate = existingDates[i][0];
-      var key =
-        rawDate instanceof Date
-          ? Utilities.formatDate(rawDate, 'Atlantic/Reykjavik', 'yyyy-MM-dd')
-          : String(rawDate || '').trim().slice(0, 10);
-      if (key === dateKey) {
-        targetRow = i + 2;
-        break;
-      }
-    }
-  }
+  var dateToRow = buildDateRowMap_(sheet);
+  var targetRow = dateToRow[dateKey];
 
   if (!targetRow) {
     targetRow = sheet.getLastRow() + 1;
-    sheet.getRange(targetRow, 1).setValue(dateKey);
+    writeDateKey_(sheet, targetRow, dateKey);
   }
 
   // Column K (11): Þyngd (kg)
@@ -147,7 +154,7 @@ function upsertFeedRows_(ss, feedRows) {
   var lastRow = sheet.getLastRow();
   var idToRow = {};
   if (lastRow >= 2) {
-    var existingIds = sheet.getRange(2, 8, lastRow - 1, 1).getValues();
+    var existingIds = sheet.getRange(2, 8, lastRow - 1, 1).getDisplayValues();
     for (var i = 0; i < existingIds.length; i++) {
       var idVal = String(existingIds[i][0] || '').trim();
       if (idVal) idToRow[idVal] = i + 2;
@@ -175,9 +182,9 @@ function upsertFeedRows_(ss, feedRows) {
   }
 
   if (toAppend.length > 0) {
-    sheet
-      .getRange(sheet.getLastRow() + 1, 1, toAppend.length, 8)
-      .setValues(toAppend);
+    var startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, toAppend.length, 1).setNumberFormat('@');
+    sheet.getRange(startRow, 1, toAppend.length, 8).setValues(toAppend);
   }
 }
 
@@ -185,19 +192,7 @@ function upsertDailySummaries_(ss, summaries) {
   var sheet = ss.getSheetByName('Dagleg_skraning');
   if (!sheet) return;
 
-  var lastRow = sheet.getLastRow();
-  var dateToRow = {};
-  if (lastRow >= 2) {
-    var existingDates = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < existingDates.length; i++) {
-      var rawDate = existingDates[i][0];
-      var key =
-        rawDate instanceof Date
-          ? Utilities.formatDate(rawDate, 'Atlantic/Reykjavik', 'yyyy-MM-dd')
-          : String(rawDate || '').trim().slice(0, 10);
-      if (key) dateToRow[key] = i + 2;
-    }
-  }
+  var dateToRow = buildDateRowMap_(sheet);
 
   for (var j = 0; j < summaries.length; j++) {
     var s = summaries[j];
@@ -224,11 +219,9 @@ function upsertDailySummaries_(ss, summaries) {
     if (targetRow) {
       sheet.getRange(targetRow, 12, 1, 9).setValues([mentalCols]);
     } else {
-      var newRow = [s.dateKey, '', '', '', '', '', '', '', '', '', ''].concat(
-        mentalCols,
-      );
       var nextIdx = sheet.getLastRow() + 1;
-      sheet.getRange(nextIdx, 1, 1, newRow.length).setValues([newRow]);
+      writeDateKey_(sheet, nextIdx, s.dateKey);
+      sheet.getRange(nextIdx, 12, 1, 9).setValues([mentalCols]);
       dateToRow[s.dateKey] = nextIdx;
     }
   }
