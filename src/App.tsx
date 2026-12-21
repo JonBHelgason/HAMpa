@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BottomNav, type NavTab } from './components/layout/BottomNav';
-import { ensureSettings, useAppSettings } from './db/db';
+import { db, ensureSettings, useAppSettings } from './db/db';
+import { scheduleAutoSync } from './db/sync';
 import { toDateKey } from './domain/dates';
 import { applyTheme } from './domain/theme';
 import { CalendarPage } from './pages/CalendarPage';
@@ -54,6 +55,12 @@ export function App() {
     ensureSettings()
       .then((s) => applyTheme(s.theme))
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => scheduleAutoSync(db);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
   }, []);
 
   useEffect(() => {
