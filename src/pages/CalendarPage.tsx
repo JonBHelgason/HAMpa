@@ -3,12 +3,17 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Moon,
   Smile,
+  Zap,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DayEmotionRing } from '../components/ui/DayEmotionRing';
-import { DIARY_SCALES, ENERGY_SCALES, MOOD_SCALES } from '../data/defaults';
+import {
+  ENERGY_SCALES,
+  INTEREST_SCALES,
+  LEVEL_LABELS,
+  MOOD_SCALES,
+} from '../data/defaults';
 import { getEmotionById } from '../data/emotionWheel';
 import { db } from '../db/db';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
@@ -288,42 +293,46 @@ export function CalendarPage({
           </button>
         </div>
 
-        {/* Sleep & Mood Side-by-Side */}
+        {/* Energy & Mood Side-by-Side */}
         <div className="grid grid-cols-2 gap-3">
-          {/* Sleep column */}
+          {/* Energy & interest column */}
           <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
-              <Moon className="h-3.5 w-3.5 text-[#8173CE]" />
-              <span>Svefn</span>
+              <Zap className="h-3.5 w-3.5 text-[#E59A2E]" />
+              <span>Orka og áhugi</span>
             </div>
-            {selectedDiary?.morning &&
-            (typeof selectedDiary.morning.sleepHours === 'number' ||
-              typeof selectedDiary.morning.sleepQuality === 'number') ? (
+            {selectedDiary &&
+            (typeof selectedDiary.morning?.energy === 'number' ||
+              typeof selectedDiary.evening?.interest === 'number' ||
+              selectedDiary.evening?.eveningPhone ||
+              selectedDiary.evening?.eveningEating) ? (
               <div className="space-y-1">
-                {typeof selectedDiary.morning.sleepHours === 'number' && (
-                  <p className="text-lg font-bold tabular-nums text-[var(--text-primary)]">
-                    {selectedDiary.morning.sleepHours
-                      .toString()
-                      .replace('.', ',')}{' '}
-                    klst.
-                  </p>
-                )}
-                {typeof selectedDiary.morning.sleepQuality === 'number' && (
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Gæði: {selectedDiary.morning.sleepQuality}/5 ·{' '}
-                    {DIARY_SCALES[selectedDiary.morning.sleepQuality]}
-                  </p>
-                )}
-                {typeof selectedDiary.morning.energy === 'number' && (
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Orka: {selectedDiary.morning.energy}/5 ·{' '}
+                {typeof selectedDiary.morning?.energy === 'number' && (
+                  <p className="text-xs text-[var(--text-primary)]">
+                    <strong>Orka:</strong> {selectedDiary.morning.energy}/5 ·{' '}
                     {ENERGY_SCALES[selectedDiary.morning.energy]}
+                  </p>
+                )}
+                {typeof selectedDiary.evening?.interest === 'number' && (
+                  <p className="text-xs text-[var(--text-primary)]">
+                    <strong>Áhugi:</strong> {selectedDiary.evening.interest}/5 ·{' '}
+                    {INTEREST_SCALES[selectedDiary.evening.interest]}
+                  </p>
+                )}
+                {selectedDiary.evening?.eveningPhone && (
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Sími: {LEVEL_LABELS[selectedDiary.evening.eveningPhone]}
+                  </p>
+                )}
+                {selectedDiary.evening?.eveningEating && (
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Kvöldát: {LEVEL_LABELS[selectedDiary.evening.eveningEating]}
                   </p>
                 )}
               </div>
             ) : (
               <p className="text-xs text-[var(--text-secondary)]">
-                Engin svefnskráning
+                Engin skráning
               </p>
             )}
           </div>
@@ -512,12 +521,6 @@ export function CalendarPage({
               <p className="text-sm text-[var(--text-primary)]">
                 <strong className="font-semibold">Matur og drykkur:</strong>{' '}
                 {selectedDiary.evening.foodAndDrink}
-              </p>
-            )}
-            {typeof selectedDiary.evening?.steps === 'number' && (
-              <p className="text-sm text-[var(--text-primary)]">
-                <strong className="font-semibold">Skref:</strong>{' '}
-                {selectedDiary.evening.steps.toLocaleString('is-IS')}
               </p>
             )}
             {selectedDiary.evening?.habits.some((h) => h.answer !== null) && (
