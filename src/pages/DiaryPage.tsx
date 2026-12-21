@@ -1,7 +1,6 @@
 import {
   ChevronLeft,
   ChevronRight,
-  Footprints,
   Moon,
   Settings2,
   Sun,
@@ -9,7 +8,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScalePicker } from '../components/ui/ScalePicker';
 import {
-  DIARY_SCALES,
   ENERGY_SCALES,
   INTEREST_SCALES,
   LEVEL_LABELS,
@@ -52,11 +50,6 @@ function isDiaryEntryEmpty(entry: DiaryEntry): boolean {
       e.habits.some((h) => h.answer !== null));
 
   return !hasMorning && !hasEvening;
-}
-
-function formatSleepHours(hours?: number): string {
-  if (typeof hours !== 'number') return 'Ekki skráð';
-  return `${hours.toString().replace('.', ',')} klst.`;
 }
 
 interface DiaryDayEditorProps {
@@ -233,8 +226,6 @@ function DiaryDayEditor({ dateKey, onOpenSettings }: DiaryDayEditorProps) {
 
   const morning = entry.morning ?? {};
   const evening = entry.evening ?? { habits: [] };
-  const sleepSliderValue =
-    typeof morning.sleepHours === 'number' ? morning.sleepHours : 7.5;
 
   return (
     <div className="space-y-4">
@@ -255,113 +246,6 @@ function DiaryDayEditor({ dateKey, onOpenSettings }: DiaryDayEditorProps) {
             Morgunn
           </h2>
         </div>
-
-        {/* Sleep Hours */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-[var(--text-primary)]">
-              Svefnlengd
-            </span>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold tabular-nums text-[var(--text-primary)]">
-                {formatSleepHours(morning.sleepHours)}
-              </span>
-              {typeof morning.sleepHours === 'number' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateEntry(
-                      (prev) => ({
-                        ...prev,
-                        morning: { ...prev.morning, sleepHours: undefined },
-                      }),
-                      true,
-                    )
-                  }
-                  className="text-xs text-[var(--text-secondary)] underline hover:text-[var(--text-primary)]"
-                >
-                  Hreinsa
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const base =
-                  typeof morning.sleepHours === 'number'
-                    ? morning.sleepHours
-                    : 7.5;
-                const next = Math.max(0, Math.round((base - 0.5) * 2) / 2);
-                updateEntry(
-                  (prev) => ({
-                    ...prev,
-                    morning: { ...prev.morning, sleepHours: next },
-                  }),
-                  true,
-                );
-              }}
-              className="min-h-[40px] rounded-xl border bg-[var(--bg-subtle)] px-3 text-sm font-semibold text-[var(--text-primary)]"
-            >
-              -0,5
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={14}
-              step={0.5}
-              value={sleepSliderValue}
-              aria-label="Fjöldi svefntíma"
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                updateEntry((prev) => ({
-                  ...prev,
-                  morning: { ...prev.morning, sleepHours: val },
-                }));
-              }}
-              onPointerUp={() => void writeEntryNow(latestRef.current)}
-              onBlur={() => void writeEntryNow(latestRef.current)}
-              className="hampa-slider flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const base =
-                  typeof morning.sleepHours === 'number'
-                    ? morning.sleepHours
-                    : 7;
-                const next = Math.min(14, Math.round((base + 0.5) * 2) / 2);
-                updateEntry(
-                  (prev) => ({
-                    ...prev,
-                    morning: { ...prev.morning, sleepHours: next },
-                  }),
-                  true,
-                );
-              }}
-              className="min-h-[40px] rounded-xl border bg-[var(--bg-subtle)] px-3 text-sm font-semibold text-[var(--text-primary)]"
-            >
-              +0,5
-            </button>
-          </div>
-        </div>
-
-        <ScalePicker
-          label="Svefngæði"
-          value={morning.sleepQuality}
-          labels={DIARY_SCALES}
-          onChange={(val) =>
-            updateEntry(
-              (prev) => ({
-                ...prev,
-                morning: { ...prev.morning, sleepQuality: val },
-              }),
-              true,
-            )
-          }
-        />
 
         <ScalePicker
           label="Orka að morgni"
@@ -545,38 +429,6 @@ function DiaryDayEditor({ dateKey, onOpenSettings }: DiaryDayEditorProps) {
             }}
             placeholder="Stutt yfirlit yfir máltíðir, vatn, koffín..."
             className="w-full rounded-xl border bg-[var(--bg-page)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
-          />
-        </div>
-
-        <div className="space-y-1.5">
-          <label
-            htmlFor="diary-steps"
-            className="flex items-center gap-1.5 text-sm font-medium text-[var(--text-primary)]"
-          >
-            <Footprints className="h-4 w-4 text-[var(--accent)]" />
-            <span>Skref dagsins</span>
-          </label>
-          <input
-            id="diary-steps"
-            type="number"
-            inputMode="numeric"
-            min={0}
-            step={1}
-            value={typeof evening.steps === 'number' ? evening.steps : ''}
-            onChange={(e) => {
-              const raw = e.target.value.trim();
-              const parsed = raw === '' ? undefined : Math.max(0, Math.round(Number(raw)));
-              updateEntry((prev) => ({
-                ...prev,
-                evening: {
-                  habits: prev.evening?.habits ?? [],
-                  ...prev.evening,
-                  steps: Number.isNaN(parsed) ? undefined : parsed,
-                },
-              }));
-            }}
-            placeholder="T.d. 6500"
-            className="min-h-[44px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-sm tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
           />
         </div>
 
