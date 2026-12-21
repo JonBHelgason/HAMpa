@@ -68,8 +68,13 @@ export interface DiaryHabitCheck {
   answer: boolean | null;
 }
 
+export type LevelRating = 'litid' | 'midlungs' | 'mikid';
+
 export interface DiaryEvening {
   mood?: number;
+  interest?: number;
+  eveningPhone?: LevelRating;
+  eveningEating?: LevelRating;
   foodAndDrink?: string;
   steps?: number;
   habits: DiaryHabitCheck[];
@@ -90,12 +95,21 @@ export interface EveningHabitDef {
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
+export interface CloudSyncSettings {
+  endpointUrl: string;
+  syncToken: string;
+  autoSync: boolean;
+  lastSyncedAt?: string;
+  lastSyncError?: string;
+}
+
 export interface AppSettings {
   id: 'main';
   theme: ThemePreference;
   customTags: string[];
   hiddenDefaultTags: string[];
   eveningHabits: EveningHabitDef[];
+  sync?: CloudSyncSettings;
 }
 
 export interface HampaBackupV1 {

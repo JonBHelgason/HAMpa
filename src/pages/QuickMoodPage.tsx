@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmotionWheelPicker } from '../components/wheel/EmotionWheelPicker';
 import { db } from '../db/db';
 import type { QuickMoodEntry } from '../db/schema';
+import { scheduleAutoSync } from '../db/sync';
 import { formatIcelandicDate, formatTimeOfDay, toDateKey } from '../domain/dates';
 import { createId } from '../domain/thoughtRecord';
 
@@ -83,12 +84,14 @@ export function QuickMoodPage({ entryId, onBack }: QuickMoodPageProps) {
       updatedAt: new Date().toISOString(),
     };
     await db.quickMoods.put(updated);
+    scheduleAutoSync(db);
     onBack();
   };
 
   const handleDelete = async () => {
     if (entryId) {
       await db.quickMoods.delete(entryId);
+      scheduleAutoSync(db);
     }
     onBack();
   };

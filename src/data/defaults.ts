@@ -43,3 +43,23 @@ export const MOOD_SCALES: Record<number, string> = {
   4: 'Góð',
   5: 'Mjög góð',
 };
+
+export const INTEREST_SCALES: Record<number, string> = {
+  1: 'Mjög lítill',
+  2: 'Lítill',
+  3: 'Í meðallagi',
+  4: 'Góður',
+  5: 'Mjög góður',
+};
+
+export const LEVEL_LABELS: Record<'litid' | 'midlungs' | 'mikid', string> = {
+  litid: 'Lítið',
+  midlungs: 'Miðlungs',
+  mikid: 'Mikið',
+};
+
+export const RECOMMENDED_HEALTH_HABITS: DefaultHabitTemplate[] = [
+  { id: 'habit-lyf-dvit', label: 'Lyf og D-vítamín' },
+  { id: 'habit-utivera', label: 'Útivera / hreyfing' },
+  { id: 'habit-kvoldrutina', label: 'Lagði símann frá mér í tæka tíð' },
+];

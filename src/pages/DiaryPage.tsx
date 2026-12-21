@@ -8,9 +8,16 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScalePicker } from '../components/ui/ScalePicker';
-import { DIARY_SCALES, ENERGY_SCALES, MOOD_SCALES } from '../data/defaults';
+import {
+  DIARY_SCALES,
+  ENERGY_SCALES,
+  INTEREST_SCALES,
+  LEVEL_LABELS,
+  MOOD_SCALES,
+} from '../data/defaults';
 import { db, ensureSettings, useAppSettings } from '../db/db';
-import type { DiaryEntry, DiaryHabitCheck } from '../db/schema';
+import type { DiaryEntry, DiaryHabitCheck, LevelRating } from '../db/schema';
+import { scheduleAutoSync } from '../db/sync';
 import {
   formatIcelandicDate,
   shiftDateKey,
@@ -37,6 +44,9 @@ function isDiaryEntryEmpty(entry: DiaryEntry): boolean {
   const hasEvening =
     e !== undefined &&
     (typeof e.mood === 'number' ||
+      typeof e.interest === 'number' ||
+      e.eveningPhone !== undefined ||
+      e.eveningEating !== undefined ||
       (e.foodAndDrink !== undefined && e.foodAndDrink.trim().length > 0) ||
       typeof e.steps === 'number' ||
       e.habits.some((h) => h.answer !== null));
@@ -103,6 +113,7 @@ function DiaryDayEditor({ dateKey, onOpenSettings }: DiaryDayEditorProps) {
       if (persistedRef.current) {
         await db.diaryEntries.delete(candidate.dateKey);
         persistedRef.current = false;
+        scheduleAutoSync(db);
       }
       return;
     }
@@ -110,6 +121,7 @@ function DiaryDayEditor({ dateKey, onOpenSettings }: DiaryDayEditorProps) {
     await db.diaryEntries.put(candidate);
     persistedRef.current = true;
     setSaveState('saved');
+    scheduleAutoSync(db);
   }, []);
 
   const scheduleSave = useCallback(
@@ -432,6 +444,82 @@ function DiaryDayEditor({ dateKey, onOpenSettings }: DiaryDayEditorProps) {
             )
           }
         />
+
+        <ScalePicker
+          label="Áhugi og gleði í dag"
+          value={evening.interest}
+          labels={INTEREST_SCALES}
+          onChange={(val) =>
+            updateEntry(
+              (prev) => ({
+                ...prev,
+                evening: {
+                  habits: prev.evening?.habits ?? [],
+                  ...prev.evening,
+                  interest: val,
+                },
+              }),
+              true,
+            )
+          }
+        />
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {(
+            [
+              {
+                key: 'eveningPhone',
+                label: 'Kvöldsímanotkun',
+                value: evening.eveningPhone,
+              },
+              {
+                key: 'eveningEating',
+                label: 'Kvöldát',
+                value: evening.eveningEating,
+              },
+            ] as const
+          ).map((field) => (
+            <div key={field.key} className="space-y-1.5">
+              <span className="block text-sm font-medium text-[var(--text-primary)]">
+                {field.label}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['litid', 'midlungs', 'mikid'] as LevelRating[]).map(
+                  (level) => {
+                    const active = field.value === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          updateEntry(
+                            (prev) => ({
+                              ...prev,
+                              evening: {
+                                habits: prev.evening?.habits ?? [],
+                                ...prev.evening,
+                                [field.key]: active ? undefined : level,
+                              },
+                            }),
+                            true,
+                          )
+                        }
+                        className={`min-h-[40px] rounded-xl border px-2 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                            : 'bg-[var(--bg-page)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {LEVEL_LABELS[level]}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
 
         <div className="space-y-1.5">
           <label

@@ -26,6 +26,7 @@ import {
   useAppSettings,
 } from '../db/db';
 import type { ThoughtRecord } from '../db/schema';
+import { scheduleAutoSync } from '../db/sync';
 import { formatIcelandicDate, formatTimeOfDay } from '../domain/dates';
 import {
   addThought,
@@ -116,6 +117,7 @@ export function ThoughtRecordPage({
       if (persistedRef.current) {
         await db.thoughtRecords.delete(candidate.id);
         persistedRef.current = false;
+        scheduleAutoSync(db);
       }
       return;
     }
@@ -123,6 +125,7 @@ export function ThoughtRecordPage({
     await db.thoughtRecords.put(candidate);
     persistedRef.current = true;
     setSaveState('saved');
+    scheduleAutoSync(db);
   }, []);
 
   const scheduleAutosave = useCallback(

@@ -32,6 +32,10 @@ export async function exportBackup(database: HampaDB = db): Promise<HampaBackupV
       database.settings.get('main'),
     ]);
 
+  const rawSettings = maybeSettings ?? createDefaultSettings();
+  const { sync: _omittedSync, ...exportableSettings } = rawSettings;
+  void _omittedSync;
+
   return {
     app: 'HAMpa',
     schemaVersion: 1,
@@ -40,7 +44,7 @@ export async function exportBackup(database: HampaDB = db): Promise<HampaBackupV
       thoughtRecords,
       quickMoods,
       diaryEntries,
-      settings: maybeSettings ?? createDefaultSettings(),
+      settings: exportableSettings,
     },
   };
 }
@@ -253,6 +257,7 @@ function mergeSettings(local: AppSettings, incoming: AppSettings): AppSettings {
     customTags: Array.from(customTagsSet),
     hiddenDefaultTags: Array.from(hiddenSet),
     eveningHabits: Array.from(habitMap.values()),
+    ...(local.sync ? { sync: local.sync } : {}),
   };
 }
 
@@ -269,6 +274,7 @@ export async function restoreBackup(
     database.settings,
     async () => {
       if (mode === 'replace') {
+        const currentSettings = await database.settings.get('main');
         await Promise.all([
           database.thoughtRecords.clear(),
           database.quickMoods.clear(),
@@ -284,7 +290,11 @@ export async function restoreBackup(
         if (backup.data.diaryEntries.length > 0) {
           await database.diaryEntries.bulkPut(backup.data.diaryEntries);
         }
-        await database.settings.put({ ...backup.data.settings, id: 'main' });
+        await database.settings.put({
+          ...backup.data.settings,
+          id: 'main',
+          ...(currentSettings?.sync ? { sync: currentSettings.sync } : {}),
+        });
         return;
       }
 

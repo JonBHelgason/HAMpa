@@ -3,7 +3,9 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Plus,
+  RefreshCw,
   Settings,
   Smile,
   Trash2,
@@ -11,8 +13,9 @@ import {
 import { useState } from 'react';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { getEmotionById } from '../data/emotionWheel';
-import { db } from '../db/db';
+import { db, useAppSettings } from '../db/db';
 import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
+import { isSyncConfigured, syncToHeilsugogn } from '../db/sync';
 import { formatRelativeAge, formatShortIcelandicDate, formatTimeOfDay } from '../domain/dates';
 import { groupHomeEntries, type HomeEntryItem } from '../domain/thoughtRecord';
 
@@ -279,6 +282,20 @@ export function HomePage({
     grouped.lastWeek.length > 0 ||
     grouped.older.length > 0;
 
+  const settings = useAppSettings();
+  const [syncing, setSyncing] = useState(false);
+  const syncReady = isSyncConfigured(settings.sync);
+
+  const handleQuickSync = async () => {
+    if (syncing || !syncReady) return;
+    setSyncing(true);
+    try {
+      await syncToHeilsugogn(db);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-6 px-4 pt-5">
       {/* Header */}
@@ -291,14 +308,45 @@ export function HomePage({
             Hugsanaskrá, líðan og dagbók
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Stillingar"
-          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-        >
-          <Settings className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          {syncReady && (
+            <button
+              type="button"
+              onClick={() => void handleQuickSync()}
+              disabled={syncing}
+              aria-label="Samstilla við Heilsugögn"
+              title={
+                settings.sync?.lastSyncError
+                  ? settings.sync.lastSyncError
+                  : settings.sync?.lastSyncedAt
+                    ? `Síðast samstillt: ${formatTimeOfDay(settings.sync.lastSyncedAt)}`
+                    : 'Samstilla við Heilsugögn'
+              }
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                settings.sync?.lastSyncError
+                  ? 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)]'
+                  : 'bg-[var(--bg-surface)] text-[var(--accent)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              {syncing ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <Cloud className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">
+                {syncing ? 'Samstilli...' : 'Samstilla'}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Stillingar"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+          >
+            <Settings className="h-5 w-5" />
+          </button>
+        </div>
       </header>
 
       {/* Primary Action CTAs */}
