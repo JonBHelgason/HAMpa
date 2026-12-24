@@ -1,6 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  Activity,
   BookOpen,
+  Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   Smile,
@@ -14,8 +16,11 @@ import {
   LEVEL_LABELS,
   MOOD_SCALES,
 } from '../data/defaults';
-import { getEmotionById } from '../data/emotionWheel';
-import { db } from '../db/db';
+import {
+  normalizeIntensityTo10,
+  resolveEmotionDisplay,
+} from '../data/emotionWheel';
+import { db, useHealthCache } from '../db/db';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import { computeDayEmotionBlend } from '../domain/calendar';
 import {
@@ -32,15 +37,17 @@ import {
 } from '../domain/dates';
 
 interface CalendarPageProps {
-  onOpenThoughtRecord: (id: string) => void;
+  onOpenThoughtRecordDetail: (id: string) => void;
   onOpenQuickMood: (id: string) => void;
   onOpenDiary: (dateKey: string) => void;
+  onOpenDayView: (dateKey: string) => void;
 }
 
 export function CalendarPage({
-  onOpenThoughtRecord,
+  onOpenThoughtRecordDetail,
   onOpenQuickMood,
   onOpenDiary,
+  onOpenDayView,
 }: CalendarPageProps) {
   const todayKey = toDateKey();
   const [viewMode, setViewMode] = useState<'week' | 'month'>('month');
@@ -62,6 +69,7 @@ export function CalendarPage({
     [],
     [] as DiaryEntry[],
   );
+  const cache = useHealthCache();
 
   const diaryByDate = useMemo(
     () => new Map(diaryEntries.map((d) => [d.dateKey, d])),
@@ -83,8 +91,7 @@ export function CalendarPage({
 
   const navigatePeriod = (dir: -1 | 1) => {
     if (viewMode === 'week') {
-      const next = shiftDateKey(anchorDateKey, dir * 7);
-      setAnchorDateKey(next);
+      setAnchorDateKey(shiftDateKey(anchorDateKey, dir * 7));
       return;
     }
     const nextMonthDate = new Date(anchorYear, anchorMonth + dir, 1);
@@ -123,6 +130,10 @@ export function CalendarPage({
   );
 
   const selectedDiary = diaryByDate.get(selectedDateKey);
+  const garminDay = cache.garmin[selectedDateKey];
+  const dayWeight =
+    cache.weights.find((w) => w.dateKey === selectedDateKey)?.kg ??
+    garminDay?.weight_kg;
 
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-5">
@@ -192,7 +203,6 @@ export function CalendarPage({
           </button>
         </div>
 
-        {/* Weekday headers */}
         <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-[var(--text-secondary)]">
           {ICELANDIC_WEEKDAYS_SHORT.map((day) => (
             <div key={day} className="py-1">
@@ -201,7 +211,6 @@ export function CalendarPage({
           ))}
         </div>
 
-        {/* Grid */}
         {viewMode === 'week' ? (
           <div className="grid grid-cols-7 gap-1">
             {weekKeys.map((dk) => {
@@ -283,19 +292,73 @@ export function CalendarPage({
           <h2 className="text-base font-bold text-[var(--text-primary)]">
             {formatIcelandicDate(selectedDateKey)}
           </h2>
-          <button
-            type="button"
-            onClick={() => onOpenDiary(selectedDateKey)}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--bg-subtle)]"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>Opna dagbók</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenDayView(selectedDateKey)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            >
+              <CalendarIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Dagsyfirlit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenDiary(selectedDateKey)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--bg-subtle)]"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>Dagbók</span>
+            </button>
+          </div>
         </div>
+
+        {/* Garmin summary card if available */}
+        {(garminDay || dayWeight !== undefined) && (
+          <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+              <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>Garmin & þyngd</span>
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-primary)]">
+              {typeof garminDay?.sleep_hrs === 'number' && (
+                <span>
+                  Svefn: <strong>{garminDay.sleep_hrs.toFixed(1)} klst.</strong>
+                  {typeof garminDay.sleep_score === 'number'
+                    ? ` (${garminDay.sleep_score})`
+                    : ''}
+                </span>
+              )}
+              {typeof garminDay?.hrv_ms === 'number' && (
+                <span>
+                  HRV: <strong>{garminDay.hrv_ms} ms</strong>
+                </span>
+              )}
+              {(typeof garminDay?.bb_high === 'number' ||
+                typeof garminDay?.bb_low === 'number') && (
+                <span>
+                  BB:{' '}
+                  <strong>
+                    {garminDay?.bb_high ?? '–'}→{garminDay?.bb_low ?? '–'}
+                  </strong>
+                </span>
+              )}
+              {typeof garminDay?.steps === 'number' && (
+                <span>
+                  Skref:{' '}
+                  <strong>{garminDay.steps.toLocaleString('is-IS')}</strong>
+                </span>
+              )}
+              {typeof dayWeight === 'number' && (
+                <span>
+                  Þyngd: <strong>{dayWeight.toFixed(1)} kg</strong>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Energy & Mood Side-by-Side */}
         <div className="grid grid-cols-2 gap-3">
-          {/* Energy & interest column */}
           <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
               <Zap className="h-3.5 w-3.5 text-[#E59A2E]" />
@@ -337,7 +400,6 @@ export function CalendarPage({
             )}
           </div>
 
-          {/* Mood column */}
           <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
               <Smile className="h-3.5 w-3.5 text-[var(--accent)]" />
@@ -376,7 +438,7 @@ export function CalendarPage({
                           style={{ backgroundColor: seg.ringColor }}
                         />
                         <span>{seg.label}</span>
-                        <span className="text-[var(--text-secondary)] tabular-nums">
+                        <span className="tabular-nums text-[var(--text-secondary)]">
                           {Math.round(seg.ratio * 100)}%
                         </span>
                       </span>
@@ -398,7 +460,7 @@ export function CalendarPage({
               <button
                 key={r.id}
                 type="button"
-                onClick={() => onOpenThoughtRecord(r.id)}
+                onClick={() => onOpenThoughtRecordDetail(r.id)}
                 className="w-full rounded-2xl border bg-[var(--bg-surface)] p-3.5 text-left transition-colors hover:border-[var(--accent)]"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
@@ -413,29 +475,28 @@ export function CalendarPage({
                           : 'Lokið'}
                   </span>
                 </div>
-                <p className="mt-1 line-clamp-2 text-sm text-[var(--text-primary)]">
+                {r.situation.title?.trim() && (
+                  <p className="mt-1 text-sm font-bold text-[var(--text-primary)]">
+                    {r.situation.title}
+                  </p>
+                )}
+                <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-secondary)]">
                   {r.situation.description.trim() ||
                     'Engin lýsing á aðstæðum'}
                 </p>
                 {r.emotions.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {r.emotions.map((em) => {
-                      const node = getEmotionById(em.emotionId);
+                      const display = resolveEmotionDisplay(em.emotionId);
                       return (
                         <span
                           key={em.id}
-                          className="inline-flex items-center gap-1 rounded-full border bg-[var(--bg-page)] px-2 py-0.5 text-[11px]"
+                          className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-medium text-[#1f1c18]"
+                          style={{ backgroundColor: display.wheelFill }}
                         >
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{
-                              backgroundColor:
-                                node?.ringColor ?? 'var(--accent)',
-                            }}
-                          />
-                          <span>{node?.label ?? em.emotionId}</span>
-                          <span className="text-[var(--text-secondary)]">
-                            {em.intensityBefore}%
+                          <span>{display.label}</span>
+                          <span className="tabular-nums opacity-75">
+                            {normalizeIntensityTo10(em.intensityBefore)}
                           </span>
                         </span>
                       );
@@ -465,22 +526,16 @@ export function CalendarPage({
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {m.emotions.map((em) => {
-                    const node = getEmotionById(em.emotionId);
+                    const display = resolveEmotionDisplay(em.emotionId);
                     return (
                       <span
                         key={em.id}
-                        className="inline-flex items-center gap-1 rounded-full border bg-[var(--bg-page)] px-2 py-0.5 text-[11px]"
+                        className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-medium text-[#1f1c18]"
+                        style={{ backgroundColor: display.wheelFill }}
                       >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{
-                            backgroundColor:
-                              node?.ringColor ?? 'var(--accent)',
-                          }}
-                        />
-                        <span>{node?.label ?? em.emotionId}</span>
-                        <span className="text-[var(--text-secondary)]">
-                          {em.intensity}%
+                        <span>{display.label}</span>
+                        <span className="tabular-nums opacity-75">
+                          {normalizeIntensityTo10(em.intensity)}
                         </span>
                       </span>
                     );
@@ -496,7 +551,6 @@ export function CalendarPage({
           </div>
         )}
 
-        {/* Diary details */}
         {selectedDiary && (
           <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-4">
             <div className="flex items-center justify-between">
@@ -542,7 +596,8 @@ export function CalendarPage({
 
         {selectedDayThoughts.length === 0 &&
           selectedDayMoods.length === 0 &&
-          !selectedDiary && (
+          !selectedDiary &&
+          !garminDay && (
             <div className="rounded-2xl border border-dashed bg-[var(--bg-surface)]/60 p-6 text-center text-sm text-[var(--text-secondary)]">
               Engar færslur skráðar þennan dag.
             </div>

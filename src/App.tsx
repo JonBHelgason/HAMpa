@@ -1,45 +1,63 @@
 import { useEffect, useState } from 'react';
 import { BottomNav, type NavTab } from './components/layout/BottomNav';
 import { db, ensureSettings, useAppSettings } from './db/db';
-import { scheduleAutoSync } from './db/sync';
+import {
+  isGitHubSyncConfigured,
+  pullAllHealthData,
+  scheduleAutoSync,
+} from './db/githubSync';
 import { toDateKey } from './domain/dates';
 import { applyTheme } from './domain/theme';
 import { CalendarPage } from './pages/CalendarPage';
+import { DayViewPage } from './pages/DayViewPage';
 import { DiaryPage } from './pages/DiaryPage';
+import { HealthPage } from './pages/HealthPage';
 import { HomePage } from './pages/HomePage';
 import { PatternsPage } from './pages/PatternsPage';
 import { QuickMoodPage } from './pages/QuickMoodPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ThoughtRecordDetailPage } from './pages/ThoughtRecordDetailPage';
 import { ThoughtRecordPage } from './pages/ThoughtRecordPage';
 
 type RouteState =
   | { view: 'home' }
+  | { view: 'health' }
   | { view: 'calendar' }
-  | { view: 'diary'; dateKey: string }
+  | { view: 'diary'; dateKey: string; section?: 'morning' | 'evening' }
   | { view: 'patterns' }
+  | { view: 'day'; dateKey: string; returnTo: RouteState }
+  | { view: 'record-detail'; recordId: string; returnTo: RouteState }
   | { view: 'settings'; returnTo: RouteState }
   | {
       view: 'thought-record';
       recordId: string | null;
       initialColumn: 1 | 2 | 3 | 4;
+      initialDateKey?: string;
+      openInPager?: boolean;
       instanceKey: number;
     }
   | {
       view: 'quick-mood';
       entryId: string | null;
+      initialDateKey?: string;
       instanceKey: number;
     };
 
 function getActiveTab(route: RouteState): NavTab {
   if (
     route.view === 'home' ||
+    route.view === 'health' ||
     route.view === 'calendar' ||
     route.view === 'diary' ||
     route.view === 'patterns'
   ) {
     return route.view;
   }
-  if (route.view === 'settings') {
+  if (
+    route.view === 'settings' ||
+    route.view === 'day' ||
+    route.view === 'record-detail'
+  ) {
     return getActiveTab(route.returnTo);
   }
   return 'home';
@@ -53,12 +71,27 @@ export function App() {
 
   useEffect(() => {
     ensureSettings()
-      .then((s) => applyTheme(s.theme))
+      .then((s) => {
+        applyTheme(s.theme);
+        if (isGitHubSyncConfigured(s) && navigator.onLine !== false) {
+          void pullAllHealthData(db).catch(() => {});
+        }
+      })
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    const onOnline = () => scheduleAutoSync(db);
+    const onOnline = () => {
+      scheduleAutoSync(db);
+      db.settings
+        .get('main')
+        .then((s) => {
+          if (isGitHubSyncConfigured(s)) {
+            void pullAllHealthData(db).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
   }, []);
@@ -72,20 +105,23 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [settings.theme]);
 
-  const openNewThoughtRecord = () => {
+  const openNewThoughtRecord = (initialDateKey?: string) => {
     const nextKey = instanceSeq + 1;
     setInstanceSeq(nextKey);
     setRoute({
       view: 'thought-record',
       recordId: null,
       initialColumn: 1,
+      initialDateKey,
+      openInPager: false,
       instanceKey: nextKey,
     });
   };
 
-  const openExistingThoughtRecord = (
+  const openExistingThoughtRecordEdit = (
     id: string,
     initialColumn: 1 | 2 | 3 | 4 = 1,
+    openInPager = initialColumn === 4,
   ) => {
     const nextKey = instanceSeq + 1;
     setInstanceSeq(nextKey);
@@ -93,16 +129,26 @@ export function App() {
       view: 'thought-record',
       recordId: id,
       initialColumn,
+      openInPager,
       instanceKey: nextKey,
     });
   };
 
-  const openNewQuickMood = () => {
+  const openThoughtRecordDetail = (id: string) => {
+    setRoute({
+      view: 'record-detail',
+      recordId: id,
+      returnTo: route,
+    });
+  };
+
+  const openNewQuickMood = (initialDateKey?: string) => {
     const nextKey = instanceSeq + 1;
     setInstanceSeq(nextKey);
     setRoute({
       view: 'quick-mood',
       entryId: null,
+      initialDateKey,
       instanceKey: nextKey,
     });
   };
@@ -115,6 +161,10 @@ export function App() {
       entryId: id,
       instanceKey: nextKey,
     });
+  };
+
+  const openDayView = (dateKey: string) => {
+    setRoute({ view: 'day', dateKey, returnTo: route });
   };
 
   const handleSelectTab = (tab: NavTab) => {
@@ -133,10 +183,22 @@ export function App() {
       <main>
         {route.view === 'home' && (
           <HomePage
-            onNewThoughtRecord={openNewThoughtRecord}
-            onOpenThoughtRecord={openExistingThoughtRecord}
-            onNewQuickMood={openNewQuickMood}
+            onNewThoughtRecord={() => openNewThoughtRecord()}
+            onOpenThoughtRecordDetail={openThoughtRecordDetail}
+            onOpenThoughtRecordEdit={(id, col) =>
+              openExistingThoughtRecordEdit(id, col, col === 4)
+            }
+            onNewQuickMood={() => openNewQuickMood()}
             onOpenQuickMood={openExistingQuickMood}
+            onOpenDayView={openDayView}
+            onOpenSettings={() =>
+              setRoute({ view: 'settings', returnTo: route })
+            }
+          />
+        )}
+
+        {route.view === 'health' && (
+          <HealthPage
             onOpenSettings={() =>
               setRoute({ view: 'settings', returnTo: route })
             }
@@ -145,19 +207,46 @@ export function App() {
 
         {route.view === 'calendar' && (
           <CalendarPage
-            onOpenThoughtRecord={(id) => openExistingThoughtRecord(id, 1)}
+            onOpenThoughtRecordDetail={openThoughtRecordDetail}
             onOpenQuickMood={openExistingQuickMood}
             onOpenDiary={(dateKey) => setRoute({ view: 'diary', dateKey })}
+            onOpenDayView={openDayView}
+          />
+        )}
+
+        {route.view === 'day' && (
+          <DayViewPage
+            dateKey={route.dateKey}
+            onBack={() => setRoute(route.returnTo)}
+            onOpenDiary={(dateKey, section) =>
+              setRoute({ view: 'diary', dateKey, section })
+            }
+            onOpenThoughtRecord={openThoughtRecordDetail}
+            onOpenQuickMood={openExistingQuickMood}
+            onNewThoughtRecord={(dk) => openNewThoughtRecord(dk)}
+            onNewQuickMood={(dk) => openNewQuickMood(dk)}
+          />
+        )}
+
+        {route.view === 'record-detail' && (
+          <ThoughtRecordDetailPage
+            recordId={route.recordId}
+            onBack={() => setRoute(route.returnTo)}
+            onEdit={(id, col) =>
+              openExistingThoughtRecordEdit(id, col ?? 1, col === 4)
+            }
           />
         )}
 
         {route.view === 'diary' && (
           <DiaryPage
             selectedDateKey={route.dateKey}
+            initialSection={route.section}
             onChangeDateKey={(dateKey) => setRoute({ view: 'diary', dateKey })}
             onOpenSettings={() =>
               setRoute({ view: 'settings', returnTo: route })
             }
+            onOpenQuickMood={(dk) => openNewQuickMood(dk)}
           />
         )}
 
@@ -172,6 +261,8 @@ export function App() {
             key={route.instanceKey}
             recordId={route.recordId}
             initialColumn={route.initialColumn}
+            initialDateKey={route.initialDateKey}
+            openInPager={route.openInPager}
             onBack={() => setRoute({ view: 'home' })}
           />
         )}
@@ -180,7 +271,11 @@ export function App() {
           <QuickMoodPage
             key={route.instanceKey}
             entryId={route.entryId}
+            initialDateKey={route.initialDateKey}
             onBack={() => setRoute({ view: 'home' })}
+            onConvertToThoughtRecord={(newRecordId) =>
+              openExistingThoughtRecordEdit(newRecordId, 1, false)
+            }
           />
         )}
       </main>

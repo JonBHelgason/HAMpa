@@ -1,8 +1,9 @@
-import { DEFAULT_TAGS } from '../data/defaults';
+import { createEmptyTagGroups, DEFAULT_TAGS } from '../data/defaults';
 import {
   ALL_EMOTION_NODES,
   getEmotionById,
   normalizeIcelandic,
+  normalizeIntensityTo10,
   type CoreEmotionId,
   type EmotionNode,
 } from '../data/emotionWheel';
@@ -20,6 +21,7 @@ import type {
   HampaBackupV1,
   QuickMoodEmotion,
   QuickMoodEntry,
+  TagGroupMap,
   ThoughtGroup,
   ThoughtRecord,
 } from './schema';
@@ -174,19 +176,9 @@ function parseLegacyTimestamp(timeValue: unknown): {
   return { dateKey: toDateKey(fallback), iso: fallback.toISOString() };
 }
 
-function detectIntensityScaleFactor(records: LegacyRecord[]): number {
-  let maxVal = 0;
-  for (const r of records) {
-    if (!Array.isArray(r.emotions)) continue;
-    for (const em of r.emotions) {
-      if (!isObjectRecord(em)) continue;
-      const s = asFiniteNumber(em.s);
-      const s2 = asFiniteNumber(em.s2);
-      if (s !== undefined && s > maxVal) maxVal = s;
-      if (s2 !== undefined && s2 > maxVal) maxVal = s2;
-    }
-  }
-  return maxVal <= 10 ? 10 : 1;
+function detectIntensityScaleFactor(_records: LegacyRecord[]): number {
+  void _records;
+  return 1;
 }
 
 function resolveEmotionId(
@@ -234,30 +226,44 @@ function mapDistortionId(rawName: string): string {
 function extractSituationTextAndTags(
   situationsRaw: unknown,
   legacyObj: unknown,
-): { description: string; tags: string[] } {
+): { title?: string; description: string; tags: string[]; tagGroups: TagGroupMap } {
   const situations = Array.isArray(situationsRaw)
     ? situationsRaw.filter(isObjectRecord)
     : [];
 
   const parts: string[] = [];
   const tagSet = new Set<string>();
+  const tagGroups = createEmptyTagGroups();
+  let firstTitle: string | undefined;
 
   for (const sit of situations as LegacySituation[]) {
     const title = asTrimmedString(sit.title);
     const desc = asTrimmedString(sit.desc);
 
-    if (title && desc && desc !== title && !desc.startsWith(title)) {
-      parts.push(`${title}\n${desc}`);
-    } else if (desc || title) {
-      parts.push(desc || title);
+    if (title && !firstTitle) {
+      firstTitle = title;
+    }
+
+    if (desc) {
+      parts.push(desc);
+    } else if (title && title !== firstTitle) {
+      parts.push(title);
     }
 
     if (isObjectRecord(sit.tags)) {
-      for (const bucket of Object.values(sit.tags)) {
+      for (const [groupKey, bucket] of Object.entries(sit.tags)) {
         if (!Array.isArray(bucket)) continue;
+        const targetKey =
+          groupKey === 'tema' || groupKey === 'folk' || groupKey === 'stadur'
+            ? groupKey
+            : 'tema';
         for (const tag of bucket) {
           const trimmed = asTrimmedString(tag);
-          if (trimmed) tagSet.add(trimmed);
+          if (!trimmed) continue;
+          tagSet.add(trimmed);
+          if (!tagGroups[targetKey].includes(trimmed)) {
+            tagGroups[targetKey].push(trimmed);
+          }
         }
       }
     }
@@ -282,8 +288,10 @@ function extractSituationTextAndTags(
   }
 
   return {
-    description: parts.join('\n\n'),
+    ...(firstTitle ? { title: firstTitle } : {}),
+    description: parts.join('\n\n') || firstTitle || '',
     tags: Array.from(tagSet),
+    tagGroups,
   };
 }
 
@@ -465,7 +473,7 @@ export function convertLegacyBackup(
           return {
             id: createId(),
             emotionId: resolveEmotionId(word, contextCores),
-            intensity: clamp(0, 100, Math.round(s * scaleFactor)),
+            intensity: normalizeIntensityTo10(s * scaleFactor),
           };
         })
         .filter((e): e is QuickMoodEmotion => e !== null);
@@ -487,7 +495,7 @@ export function convertLegacyBackup(
       continue;
     }
 
-    const { description, tags } = extractSituationTextAndTags(
+    const { title, description, tags, tagGroups } = extractSituationTextAndTags(
       raw.situations,
       raw.legacy,
     );
@@ -504,9 +512,9 @@ export function convertLegacyBackup(
       emotions.push({
         id: entryId,
         emotionId,
-        intensityBefore: clamp(0, 100, Math.round(s * scaleFactor)),
+        intensityBefore: normalizeIntensityTo10(s * scaleFactor),
         ...(s2 !== undefined
-          ? { intensityAfter: clamp(0, 100, Math.round(s2 * scaleFactor)) }
+          ? { intensityAfter: normalizeIntensityTo10(s2 * scaleFactor) }
           : {}),
       });
 
@@ -580,7 +588,7 @@ export function convertLegacyBackup(
             ? { beliefAfter: clamp(0, 100, Math.round(b2)) }
             : {}),
           distortionIds,
-          promptAnswers: q1 ? { rok: q1 } : {},
+          promptAnswers: q1 ? { efa: q1 } : {},
           balancedThought: q2,
         });
       }
@@ -603,8 +611,8 @@ export function convertLegacyBackup(
       }
       const q1 = asTrimmedString(rt.q1);
       if (q1) {
-        const prev = group.promptAnswers.rok?.trim();
-        group.promptAnswers.rok = prev && prev !== q1 ? `${prev}\n\n${q1}` : q1;
+        const prev = group.promptAnswers.efa?.trim();
+        group.promptAnswers.efa = prev && prev !== q1 ? `${prev}\n\n${q1}` : q1;
       }
       const q2 = asTrimmedString(rt.q2);
       if (q2) {
@@ -621,8 +629,10 @@ export function convertLegacyBackup(
       status: raw.lokid === true ? 'completed' : 'draft',
       ...(raw.lokid === true ? { reappraisalSkipped: false } : {}),
       situation: {
+        ...(title ? { title } : {}),
         description,
         tags,
+        tagGroups,
       },
       emotions,
       thoughts,
@@ -658,7 +668,7 @@ export function convertLegacyBackup(
   const settings = convertLegacySettings(parsed);
   const backup: HampaBackupV1 = {
     app: 'HAMpa',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt,
     data: {
       thoughtRecords,

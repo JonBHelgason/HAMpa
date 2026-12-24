@@ -1,9 +1,11 @@
 import Dexie, { type Table } from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { DEFAULT_EVENING_HABITS, DEFAULT_TAGS } from '../data/defaults';
+import { normalizeIntensityTo10 } from '../data/emotionWheel';
 import type {
   AppSettings,
   DiaryEntry,
+  HealthCacheRecord,
   QuickMoodEntry,
   ThoughtRecord,
 } from './schema';
@@ -13,6 +15,7 @@ export class HampaDB extends Dexie {
   quickMoods!: Table<QuickMoodEntry, string>;
   diaryEntries!: Table<DiaryEntry, string>;
   settings!: Table<AppSettings, string>;
+  healthCache!: Table<HealthCacheRecord, string>;
 
   constructor(name = 'hampa-db') {
     super(name);
@@ -22,6 +25,41 @@ export class HampaDB extends Dexie {
       diaryEntries: 'dateKey, updatedAt',
       settings: 'id',
     });
+
+    this.version(2)
+      .stores({
+        thoughtRecords: 'id, dateKey, status, createdAt, updatedAt',
+        quickMoods: 'id, dateKey, createdAt',
+        diaryEntries: 'dateKey, updatedAt',
+        settings: 'id',
+        healthCache: 'id',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<ThoughtRecord>('thoughtRecords')
+          .toCollection()
+          .modify((record) => {
+            if (!Array.isArray(record.emotions)) return;
+            record.emotions = record.emotions.map((em) => ({
+              ...em,
+              intensityBefore: normalizeIntensityTo10(em.intensityBefore),
+              ...(typeof em.intensityAfter === 'number'
+                ? { intensityAfter: normalizeIntensityTo10(em.intensityAfter) }
+                : {}),
+            }));
+          });
+
+        await tx
+          .table<QuickMoodEntry>('quickMoods')
+          .toCollection()
+          .modify((mood) => {
+            if (!Array.isArray(mood.emotions)) return;
+            mood.emotions = mood.emotions.map((em) => ({
+              ...em,
+              intensity: normalizeIntensityTo10(em.intensity),
+            }));
+          });
+      });
   }
 }
 
@@ -34,6 +72,15 @@ export function createDefaultSettings(): AppSettings {
     customTags: [],
     hiddenDefaultTags: [],
     eveningHabits: DEFAULT_EVENING_HABITS.map((h) => ({ ...h, active: true })),
+  };
+}
+
+export function getDefaultHealthCache(): HealthCacheRecord {
+  return {
+    id: 'main',
+    garmin: {},
+    weights: [],
+    summaries: [],
   };
 }
 
@@ -53,6 +100,15 @@ export function useAppSettings(): AppSettings {
       async () => (await db.settings.get('main')) ?? createDefaultSettings(),
       [],
     ) ?? createDefaultSettings()
+  );
+}
+
+export function useHealthCache(): HealthCacheRecord {
+  return (
+    useLiveQuery(
+      async () => (await db.healthCache.get('main')) ?? getDefaultHealthCache(),
+      [],
+    ) ?? getDefaultHealthCache()
   );
 }
 

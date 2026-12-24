@@ -1,5 +1,11 @@
 export type ThoughtRecordStatus = 'draft' | 'incomplete' | 'completed';
 
+export interface TagGroupMap {
+  tema: string[];
+  folk: string[];
+  stadur: string[];
+}
+
 export interface EmotionEntry {
   id: string;
   emotionId: string;
@@ -31,8 +37,10 @@ export interface ThoughtRecord {
   status: ThoughtRecordStatus;
   reappraisalSkipped?: boolean;
   situation: {
+    title?: string;
     description: string;
     tags: string[];
+    tagGroups?: TagGroupMap;
   };
   emotions: EmotionEntry[];
   thoughts: AutomaticThought[];
@@ -95,9 +103,11 @@ export interface EveningHabitDef {
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-export interface CloudSyncSettings {
-  endpointUrl: string;
-  syncToken: string;
+export interface GitHubSyncSettings {
+  owner: string;
+  repo: string;
+  branch: string;
+  token: string;
   autoSync: boolean;
   lastSyncedAt?: string;
   lastSyncError?: string;
@@ -108,13 +118,15 @@ export interface AppSettings {
   theme: ThemePreference;
   customTags: string[];
   hiddenDefaultTags: string[];
+  groupedCustomTags?: TagGroupMap;
+  groupedHiddenTags?: TagGroupMap;
   eveningHabits: EveningHabitDef[];
-  sync?: CloudSyncSettings;
+  github?: GitHubSyncSettings;
 }
 
 export interface HampaBackupV1 {
   app: 'HAMpa';
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   exportedAt: string;
   data: {
     thoughtRecords: ThoughtRecord[];
@@ -122,4 +134,74 @@ export interface HampaBackupV1 {
     diaryEntries: DiaryEntry[];
     settings: AppSettings;
   };
+}
+
+export interface GarminDayRecord {
+  steps?: number;
+  distance_km?: number;
+  active_kcal?: number;
+  sleep_hrs?: number;
+  deep_hrs?: number;
+  rem_hrs?: number;
+  resting_hr?: number;
+  sleep_score?: number;
+  hrv_ms?: number;
+  avg_stress?: number;
+  bb_high?: number;
+  bb_low?: number;
+  weight_kg?: number;
+  activities?: string;
+}
+
+export interface WeightEntry {
+  id: string;
+  dateKey: string;
+  kg: number;
+  source: 'beurer' | 'manual' | 'garmin';
+  time?: string;
+  bmi?: number;
+  bodyFat?: number;
+  water?: number;
+  muscle?: number;
+  bone?: number;
+}
+
+export interface HealthSummaryEntry {
+  id: string;
+  dateKey: string;
+  type: 'morning' | 'evening';
+  createdAt: string;
+  headline: string;
+  evaluation?: string;
+  recommendations?: string[];
+  bodyMarkdown?: string;
+}
+
+export interface HealthMilestone {
+  dateKey: string;
+  label: string;
+  type?: string;
+}
+
+export interface RemoteHealthConfig {
+  email: {
+    recipient: string;
+    morningEnabled: boolean;
+    eveningEnabled: boolean;
+    morningTime: string;
+    eveningTime: string;
+    timezone: string;
+  };
+  milestones: HealthMilestone[];
+}
+
+export interface HealthCacheRecord {
+  id: 'main';
+  updatedAt?: string;
+  garmin: Record<string, GarminDayRecord>;
+  weights: WeightEntry[];
+  summaries: HealthSummaryEntry[];
+  config?: RemoteHealthConfig;
+  storyMarkdown?: string;
+  storySha?: string;
 }

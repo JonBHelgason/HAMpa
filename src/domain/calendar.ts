@@ -1,12 +1,8 @@
-import {
-  getCoreEmotion,
-  getEmotionById,
-  type CoreEmotionId,
-} from '../data/emotionWheel';
+import { resolveEmotionDisplay } from '../data/emotionWheel';
 import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
 
 export interface DayEmotionSegment {
-  coreId: CoreEmotionId;
+  coreId: string;
   label: string;
   ringColor: string;
   wheelFill: string;
@@ -16,23 +12,33 @@ export interface DayEmotionSegment {
 
 /**
  * Computes the proportional emotion mix for a single calendar day.
- * Thought records intentionally use initial intensity (`intensityBefore`)
- * so the calendar reflects how the user actually felt that day.
+ * Supports wheel nodes, Mood Meter quadrant words, and custom emotions.
  */
 export function computeDayEmotionBlend(
   thoughtRecords: ThoughtRecord[],
   quickMoods: QuickMoodEntry[],
   dateKey: string,
 ): DayEmotionSegment[] {
-  const totals = new Map<CoreEmotionId, number>();
-  const rawCounts = new Map<CoreEmotionId, number>();
+  const totals = new Map<string, number>();
+  const rawCounts = new Map<string, number>();
+  const meta = new Map<
+    string,
+    { label: string; ringColor: string; wheelFill: string }
+  >();
 
   const addSample = (emotionId: string, intensity: number) => {
-    const node = getEmotionById(emotionId);
-    if (!node) return;
+    const resolved = resolveEmotionDisplay(emotionId);
+    const key = resolved.groupKey;
     const clamped = Math.max(0, intensity);
-    totals.set(node.coreId, (totals.get(node.coreId) ?? 0) + clamped);
-    rawCounts.set(node.coreId, (rawCounts.get(node.coreId) ?? 0) + 1);
+    totals.set(key, (totals.get(key) ?? 0) + clamped);
+    rawCounts.set(key, (rawCounts.get(key) ?? 0) + 1);
+    if (!meta.has(key)) {
+      meta.set(key, {
+        label: resolved.groupLabel,
+        ringColor: resolved.ringColor,
+        wheelFill: resolved.wheelFill,
+      });
+    }
   };
 
   for (const record of thoughtRecords) {
@@ -58,17 +64,17 @@ export function computeDayEmotionBlend(
     : sumIntensity;
 
   const segments: DayEmotionSegment[] = [];
-  for (const [coreId, count] of rawCounts.entries()) {
-    const value = useCountsFallback ? count : (totals.get(coreId) ?? 0);
+  for (const [groupKey, count] of rawCounts.entries()) {
+    const value = useCountsFallback ? count : (totals.get(groupKey) ?? 0);
     if (value <= 0) continue;
-    const core = getCoreEmotion(coreId);
-    if (!core) continue;
+    const info = meta.get(groupKey);
+    if (!info) continue;
     segments.push({
-      coreId,
-      label: core.label,
-      ringColor: core.ringColor,
-      wheelFill: core.wheelFill,
-      totalIntensity: totals.get(coreId) ?? 0,
+      coreId: groupKey,
+      label: info.label,
+      ringColor: info.ringColor,
+      wheelFill: info.wheelFill,
+      totalIntensity: totals.get(groupKey) ?? 0,
       ratio: value / denominator,
     });
   }

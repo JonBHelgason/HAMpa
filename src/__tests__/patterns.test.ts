@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ThoughtRecord } from '../db/schema';
+import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import {
   computeDistortionPatterns,
   computeReappraisalComparison,
   computeTagPatterns,
+  computeTopEmotions,
+  computeWeeklyCounts,
   filterByTimeRange,
 } from '../domain/patterns';
 
@@ -20,8 +22,8 @@ const SAMPLE_RECORDS: ThoughtRecord[] = [
       {
         id: 'e1',
         emotionId: 'otti.kvidi.ahyggjur',
-        intensityBefore: 80,
-        intensityAfter: 40,
+        intensityBefore: 8,
+        intensityAfter: 4,
       },
     ],
     thoughts: [{ id: 't1', text: 'Ég næ þessu ekki', groupId: 'g1' }],
@@ -48,8 +50,8 @@ const SAMPLE_RECORDS: ThoughtRecord[] = [
       {
         id: 'e2',
         emotionId: 'otti.kvidi.ahyggjur',
-        intensityBefore: 60,
-        intensityAfter: 30,
+        intensityBefore: 6,
+        intensityAfter: 3,
       },
     ],
     thoughts: [{ id: 't2', text: 'Þeim fannst ég lélegur', groupId: 'g2' }],
@@ -70,14 +72,14 @@ const SAMPLE_RECORDS: ThoughtRecord[] = [
     createdAt: '2026-10-01T14:00:00.000Z',
     updatedAt: '2026-10-01T14:30:00.000Z',
     status: 'completed',
-    reappraisalSkipped: true, // skipped reappraisal must not skew comparison
+    reappraisalSkipped: true,
     situation: { description: 'Eldri atburður', tags: ['Svefn'] },
     emotions: [
       {
         id: 'e3',
         emotionId: 'depurd.throttleysi',
-        intensityBefore: 70,
-        intensityAfter: 70,
+        intensityBefore: 7,
+        intensityAfter: 7,
       },
     ],
     thoughts: [{ id: 't3', text: 'Þreyttur', groupId: 'g3' }],
@@ -102,14 +104,14 @@ describe('patterns domain logic', () => {
     expect(filterByTimeRange(SAMPLE_RECORDS, 'all', now)).toHaveLength(3);
   });
 
-  it('aggregates tag frequencies and accompanying emotions', () => {
+  it('aggregates tag frequencies and accompanying emotions on 1-10 scale', () => {
     const tags = computeTagPatterns(SAMPLE_RECORDS);
     expect(tags[0].tag).toBe('Vinna');
     expect(tags[0].count).toBe(2);
     expect(tags[0].topEmotions[0]).toMatchObject({
       emotionId: 'otti.kvidi.ahyggjur',
       count: 2,
-      avgIntensity: 70,
+      avgIntensity: 7,
     });
   });
 
@@ -129,8 +131,38 @@ describe('patterns domain logic', () => {
     expect(comparison.beliefImprovedPct).toBe(100);
 
     expect(comparison.emotionCount).toBe(2);
-    expect(comparison.avgEmotionBefore).toBe(70);
-    expect(comparison.avgEmotionAfter).toBe(35);
-    expect(comparison.emotionDelta).toBe(-35);
+    expect(comparison.avgEmotionBefore).toBe(7);
+    expect(comparison.avgEmotionAfter).toBe(3.5);
+    expect(comparison.emotionDelta).toBe(-3.5);
+  });
+
+  it('computes 8-week activity counts and top emotions including Mood Meter and custom words', () => {
+    const moods: QuickMoodEntry[] = [
+      {
+        id: 'm1',
+        dateKey: '2026-11-25',
+        createdAt: '2026-11-25T18:00:00.000Z',
+        updatedAt: '2026-11-25T18:00:00.000Z',
+        emotions: [
+          { id: 'me1', emotionId: 'quad.rautt.pirringur', intensity: 6 },
+          { id: 'me2', emotionId: 'custom:Tómleiki', intensity: 8 },
+        ],
+        note: '',
+      },
+    ];
+
+    const now = new Date(2026, 10, 25, 12, 0, 0);
+    const weeks = computeWeeklyCounts(SAMPLE_RECORDS, moods, now, 8);
+    expect(weeks).toHaveLength(8);
+    expect(weeks[7]).toMatchObject({ thoughtsCount: 1, moodsCount: 1, total: 2 });
+
+    const top = computeTopEmotions(SAMPLE_RECORDS, moods, 10);
+    expect(top[0]).toMatchObject({
+      emotionId: 'otti.kvidi.ahyggjur',
+      count: 2,
+      avgIntensity: 7,
+    });
+    expect(top.some((e) => e.emotionId === 'quad.rautt.pirringur' && e.label === 'Pirringur')).toBe(true);
+    expect(top.some((e) => e.emotionId === 'custom:Tómleiki' && e.label === 'Tómleiki')).toBe(true);
   });
 });

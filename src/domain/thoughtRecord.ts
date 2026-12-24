@@ -43,7 +43,9 @@ export function createEmptyThoughtRecord(now: Date = new Date()): ThoughtRecord 
 }
 
 export function isRecordCompletelyEmpty(record: ThoughtRecord): boolean {
-  const hasSituation = record.situation.description.trim().length > 0;
+  const hasSituation =
+    record.situation.description.trim().length > 0 ||
+    Boolean(record.situation.title?.trim());
   const hasTags = record.situation.tags.length > 0;
   const hasEmotions = record.emotions.length > 0;
   const hasThoughtText = record.thoughts.some((t) => t.text.trim().length > 0);
@@ -63,7 +65,10 @@ export function isRecordCompletelyEmpty(record: ThoughtRecord): boolean {
 }
 
 export function isColumn1Complete(record: ThoughtRecord): boolean {
-  return record.situation.description.trim().length > 0;
+  return (
+    record.situation.description.trim().length > 0 ||
+    Boolean(record.situation.title?.trim())
+  );
 }
 
 export function isColumn2Complete(record: ThoughtRecord): boolean {
