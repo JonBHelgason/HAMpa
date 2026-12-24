@@ -3,6 +3,10 @@ import {
   ALL_EMOTION_NODES,
   CORE_EMOTIONS,
   getEmotionById,
+  MOOD_METER_QUADRANTS,
+  normalizeIntensityTo10,
+  resolveEmotionDisplay,
+  searchAllEmotions,
   searchEmotions,
 } from '../data/emotionWheel';
 
@@ -29,7 +33,6 @@ describe('emotionWheel', () => {
     const ids = ALL_EMOTION_NODES.map((n) => n.id);
     expect(new Set(ids).size).toBe(ALL_EMOTION_NODES.length);
 
-    // Specific repeated words from TilfHjol.jpg must map to distinct nodes
     expect(getEmotionById('hamingja.traust.thakklaeti')?.pathLabels).toEqual([
       'Hamingja',
       'Traust',
@@ -57,5 +60,39 @@ describe('emotionWheel', () => {
     expect(thakklaetiMatches.filter((n) => n.label === 'Þakklæti')).toHaveLength(
       2,
     );
+  });
+
+  it('contains 4 Mood Meter quadrants with 25 words each (100 total)', () => {
+    expect(MOOD_METER_QUADRANTS).toHaveLength(4);
+    for (const q of MOOD_METER_QUADRANTS) {
+      expect(q.words).toHaveLength(25);
+    }
+  });
+
+  it('normalizes intensities to 1-10 and resolves wheel, Mood Meter, and custom emotions', () => {
+    expect(normalizeIntensityTo10(80)).toBe(8);
+    expect(normalizeIntensityTo10(15)).toBe(2);
+    expect(normalizeIntensityTo10(7)).toBe(7);
+    expect(normalizeIntensityTo10(0)).toBe(1);
+    expect(normalizeIntensityTo10(100)).toBe(10);
+
+    expect(resolveEmotionDisplay('otti.kvidi')).toMatchObject({
+      label: 'Kvíði',
+      source: 'wheel',
+      groupKey: 'otti',
+    });
+    expect(resolveEmotionDisplay('quad.graent.aedruleysi')).toMatchObject({
+      label: 'Æðruleysi',
+      source: 'mood-meter',
+      groupKey: 'quad.graent',
+    });
+    expect(resolveEmotionDisplay('custom:Tómleiki')).toMatchObject({
+      label: 'Tómleiki',
+      source: 'custom',
+      groupKey: 'custom',
+    });
+
+    const hits = searchAllEmotions('aedruleysi');
+    expect(hits.some((h) => h.label === 'Æðruleysi')).toBe(true);
   });
 });

@@ -355,3 +355,244 @@ export function searchEmotions(query: string): EmotionNode[] {
       node.pathLabels.some((p) => normalizeIcelandic(p).includes(norm)),
   );
 }
+
+export type MoodQuadrantId = 'rautt' | 'gult' | 'blatt' | 'graent';
+
+export interface MoodMeterWord {
+  id: string;
+  label: string;
+  quadrantId: MoodQuadrantId;
+  color: string;
+  wheelFill: string;
+  darkFill: string;
+}
+
+export interface MoodMeterQuadrant {
+  id: MoodQuadrantId;
+  color: string;
+  wheelFill: string;
+  darkFill: string;
+  title: string;
+  sub: string;
+  words: MoodMeterWord[];
+}
+
+function makeQuadSlug(label: string): string {
+  return normalizeIcelandic(label)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+const RAW_MOOD_QUADRANTS: Array<{
+  id: MoodQuadrantId;
+  color: string;
+  wheelFill: string;
+  darkFill: string;
+  title: string;
+  sub: string;
+  words: string[];
+}> = [
+  {
+    id: 'rautt',
+    color: '#e8645f',
+    wheelFill: '#FAD1CF',
+    darkFill: '#6B2A27',
+    title: 'Mikil orka',
+    sub: 'óþægilegt',
+    words: [
+      'Bræði', 'Skelfing', 'Streita', 'Taugatitringur', 'Áfall',
+      'Heift', 'Ofsareiði', 'Gremja', 'Spenna', 'Orðleysi',
+      'Sjóðandi reiði', 'Hræðsla', 'Reiði', 'Taugaóstyrkur', 'Eirðarleysi',
+      'Kvíði', 'Uggur', 'Áhyggjur', 'Ergelsi', 'Pirringur',
+      'Viðbjóður', 'Hugarangur', 'Hugarvíl', 'Óróleiki', 'Fýla',
+    ],
+  },
+  {
+    id: 'gult',
+    color: '#f4c542',
+    wheelFill: '#FDF0BF',
+    darkFill: '#695317',
+    title: 'Mikil orka',
+    sub: 'þægilegt',
+    words: [
+      'Undrun', 'Léttleiki', 'Hátíðarskap', 'Hrifningarvíma', 'Alsæla',
+      'Ofurorka', 'Kátína', 'Hvatning', 'Innblástur', 'Fögnuður',
+      'Orka', 'Fjör', 'Spenningur', 'Bjartsýni', 'Eldmóður',
+      'Ánægja', 'Einbeiting', 'Gleði', 'Stolt', 'Hrifning',
+      'Notalegheit', 'Kæti', 'Von', 'Leikgleði', 'Sæla',
+    ],
+  },
+  {
+    id: 'blatt',
+    color: '#5bb8ea',
+    wheelFill: '#CBEAFA',
+    darkFill: '#1B4F6B',
+    title: 'Lítil orka',
+    sub: 'óþægilegt',
+    words: [
+      'Ógeð', 'Dapurleiki', 'Vonbrigði', 'Depurð', 'Áhugaleysi',
+      'Svartsýni', 'Önuglyndi', 'Hugfall', 'Sorg', 'Leiði',
+      'Firring', 'Volæði', 'Einmanaleiki', 'Kjarkleysi', 'Þreyta',
+      'Hryggð', 'Þunglyndi', 'Fúllyndi', 'Örmögnun', 'Slen',
+      'Örvænting', 'Vonleysi', 'Auðn', 'Uppgefni', 'Þróttleysi',
+    ],
+  },
+  {
+    id: 'graent',
+    color: '#7cc470',
+    wheelFill: '#D5F0D0',
+    darkFill: '#2C5926',
+    title: 'Lítil orka',
+    sub: 'þægilegt',
+    words: [
+      'Náðugheit', 'Léttlyndi', 'Sátt', 'Ást', 'Lífsfylling',
+      'Ró', 'Öryggi', 'Fullsæla', 'Þakklæti', 'Hrærsla',
+      'Slökun', 'Afslöppun', 'Hvíld', 'Blessun', 'Jafnvægi',
+      'Mildi', 'Íhugun', 'Friður', 'Vellíðan', 'Áhyggjuleysi',
+      'Syfja', 'Værukærð', 'Kyrrð', 'Hlýja', 'Æðruleysi',
+    ],
+  },
+];
+
+export const MOOD_METER_QUADRANTS: MoodMeterQuadrant[] = RAW_MOOD_QUADRANTS.map(
+  (q) => ({
+    id: q.id,
+    color: q.color,
+    wheelFill: q.wheelFill,
+    darkFill: q.darkFill,
+    title: q.title,
+    sub: q.sub,
+    words: q.words.map((label) => ({
+      id: `quad.${q.id}.${makeQuadSlug(label)}`,
+      label,
+      quadrantId: q.id,
+      color: q.color,
+      wheelFill: q.wheelFill,
+      darkFill: q.darkFill,
+    })),
+  }),
+);
+
+const QUAD_WORD_MAP = new Map<string, MoodMeterWord>();
+const QUAD_MAP = new Map<MoodQuadrantId, MoodMeterQuadrant>();
+for (const q of MOOD_METER_QUADRANTS) {
+  QUAD_MAP.set(q.id, q);
+  for (const w of q.words) {
+    QUAD_WORD_MAP.set(w.id, w);
+  }
+}
+
+export const FREE_EMOTION_COLOR = '#9aa5b1';
+export const FREE_EMOTION_FILL = '#e5e9ed';
+
+export interface ResolvedEmotionDisplay {
+  id: string;
+  label: string;
+  ringColor: string;
+  wheelFill: string;
+  darkFill: string;
+  /** Group key for day rings / summaries (coreId, quadrant id, or 'custom'). */
+  groupKey: string;
+  groupLabel: string;
+  pathLabels: string[];
+  source: 'wheel' | 'mood-meter' | 'custom';
+}
+
+export function normalizeIntensityTo10(value: number): number {
+  if (!Number.isFinite(value)) return 5;
+  if (value > 10) {
+    return Math.max(1, Math.min(10, Math.round(value / 10)));
+  }
+  return Math.max(1, Math.min(10, Math.round(value)));
+}
+
+export function makeCustomEmotionId(word: string): string {
+  return `custom:${word.trim()}`;
+}
+
+export function resolveEmotionDisplay(emotionId: string): ResolvedEmotionDisplay {
+  const wheelNode = NODE_MAP.get(emotionId);
+  if (wheelNode) {
+    const core = CORE_MAP.get(wheelNode.coreId);
+    return {
+      id: wheelNode.id,
+      label: wheelNode.label,
+      ringColor: wheelNode.ringColor,
+      wheelFill: wheelNode.wheelFill,
+      darkFill: wheelNode.darkFill,
+      groupKey: wheelNode.coreId,
+      groupLabel: core?.label ?? wheelNode.label,
+      pathLabels: wheelNode.pathLabels,
+      source: 'wheel',
+    };
+  }
+
+  const quadWord = QUAD_WORD_MAP.get(emotionId);
+  if (quadWord) {
+    const quad = QUAD_MAP.get(quadWord.quadrantId);
+    return {
+      id: quadWord.id,
+      label: quadWord.label,
+      ringColor: quadWord.color,
+      wheelFill: quadWord.wheelFill,
+      darkFill: quadWord.darkFill,
+      groupKey: `quad.${quadWord.quadrantId}`,
+      groupLabel: quad ? `${quad.title} · ${quad.sub}` : quadWord.quadrantId,
+      pathLabels: quad ? [quad.title, quad.sub, quadWord.label] : [quadWord.label],
+      source: 'mood-meter',
+    };
+  }
+
+  if (emotionId.startsWith('custom:')) {
+    const label = emotionId.slice('custom:'.length).trim() || emotionId;
+    return {
+      id: emotionId,
+      label,
+      ringColor: FREE_EMOTION_COLOR,
+      wheelFill: FREE_EMOTION_FILL,
+      darkFill: '#3b4249',
+      groupKey: 'custom',
+      groupLabel: 'Eigið orð',
+      pathLabels: ['Eigið orð', label],
+      source: 'custom',
+    };
+  }
+
+  return {
+    id: emotionId,
+    label: emotionId,
+    ringColor: FREE_EMOTION_COLOR,
+    wheelFill: FREE_EMOTION_FILL,
+    darkFill: '#3b4249',
+    groupKey: 'custom',
+    groupLabel: 'Tilfinning',
+    pathLabels: [emotionId],
+    source: 'custom',
+  };
+}
+
+export function searchAllEmotions(query: string): ResolvedEmotionDisplay[] {
+  const norm = normalizeIcelandic(query);
+  const wheelHits = searchEmotions(query).map((n) => resolveEmotionDisplay(n.id));
+  const seenLabels = new Set(wheelHits.map((h) => normalizeIcelandic(h.label)));
+  const quadHits: ResolvedEmotionDisplay[] = [];
+
+  for (const q of MOOD_METER_QUADRANTS) {
+    for (const w of q.words) {
+      const wNorm = normalizeIcelandic(w.label);
+      if (seenLabels.has(wNorm)) continue;
+      if (
+        !norm ||
+        wNorm.includes(norm) ||
+        normalizeIcelandic(q.title).includes(norm) ||
+        normalizeIcelandic(q.sub).includes(norm)
+      ) {
+        seenLabels.add(wNorm);
+        quadHits.push(resolveEmotionDisplay(w.id));
+      }
+    }
+  }
+
+  return [...wheelHits, ...quadHits];
+}
+

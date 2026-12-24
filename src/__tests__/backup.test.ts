@@ -259,11 +259,17 @@ describe('backup and restore', () => {
 
     const comp = parsed.backup.data.thoughtRecords.find((r) => r.id === 'leg-comp');
     expect(comp?.status).toBe('completed');
-    expect(comp?.situation.description).toBe('Vinnufundur\nKynning gekk hægt');
+    expect(comp?.situation.title).toBe('Vinnufundur');
+    expect(comp?.situation.description).toBe('Kynning gekk hægt');
     expect(comp?.situation.tags).toEqual(['Kynning', 'Samstarfsfólk', 'Skrifstofa']);
-    // 0-10 scaled to 0-100%, Minnimáttarkennd disambiguated to skomm because Skömm is in same record
-    expect(comp?.emotions[0].intensityBefore).toBe(60);
-    expect(comp?.emotions[0].intensityAfter).toBe(20);
+    expect(comp?.situation.tagGroups).toEqual({
+      tema: ['Kynning'],
+      folk: ['Samstarfsfólk'],
+      stadur: ['Skrifstofa'],
+    });
+    // Kept on 1-10 scale; Minnimáttarkennd disambiguated to skomm because Skömm is in same record
+    expect(comp?.emotions[0].intensityBefore).toBe(6);
+    expect(comp?.emotions[0].intensityAfter).toBe(2);
     expect(comp?.emotions[1].emotionId).toBe('skomm.nidurlaeging.minnimattarkennd');
     // All emotions and distortions resolve cleanly
     for (const em of comp?.emotions ?? []) {
@@ -273,7 +279,7 @@ describe('backup and restore', () => {
     expect(comp?.thoughts).toHaveLength(2);
     expect(comp?.thoughts[0].groupId).toBe(comp?.thoughts[1].groupId);
     expect(comp?.thoughts[0].linkedEmotionId).toBe(comp?.emotions[0].id);
-    expect(comp?.thoughtGroups[0].promptAnswers.rok).toBe('Rök gegn þessu');
+    expect(comp?.thoughtGroups[0].promptAnswers.efa).toBe('Rök gegn þessu');
     expect(comp?.thoughtGroups[0].balancedThought).toBe('Raunsærri hugsun');
     for (const dId of comp?.thoughtGroups[0].distortionIds ?? []) {
       expect(getDistortionById(dId)).toBeDefined();
@@ -281,13 +287,14 @@ describe('backup and restore', () => {
 
     const inc = parsed.backup.data.thoughtRecords.find((r) => r.id === 'leg-inc');
     expect(inc?.status).toBe('incomplete');
+    expect(inc?.situation.title).toBe('Morgunstund');
     expect(inc?.situation.description).toBe('Morgunstund');
     expect(inc?.emotions[0].emotionId).toBe('reidi.vonbrigdi');
 
     const ci = parsed.backup.data.quickMoods[0];
     expect(ci.id).toBe('leg-ci');
     expect(ci.emotions[0].emotionId).toBe('depurd.leidi.ahugaleysi');
-    expect(ci.emotions[0].intensity).toBe(70);
+    expect(ci.emotions[0].intensity).toBe(7);
 
     const diary = parsed.backup.data.diaryEntries[0];
     expect(diary.dateKey).toBe('2026-11-10');
@@ -307,5 +314,68 @@ describe('backup and restore', () => {
     expect(await testDb.thoughtRecords.count()).toBe(2);
     expect(await testDb.quickMoods.count()).toBe(1);
     expect(await testDb.diaryEntries.count()).toBe(1);
+  });
+
+  it('strips github token on export, preserves local github token on merge/replace, and normalizes 0-100 to 1-10', async () => {
+    await testDb.settings.put({
+      ...createDefaultSettings(),
+      github: {
+        owner: 'JonBHelgason',
+        repo: 'heilsugogn',
+        branch: 'main',
+        token: 'local-pat-secret',
+        autoSync: true,
+      },
+    });
+    await testDb.thoughtRecords.put({
+      id: 'pct-rec',
+      dateKey: '2026-12-20',
+      createdAt: '2026-12-20T10:00:00.000Z',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+      status: 'completed',
+      situation: { description: 'Eldri prósentuskali', tags: [] },
+      emotions: [
+        {
+          id: 'e1',
+          emotionId: 'otti.kvidi',
+          intensityBefore: 80,
+          intensityAfter: 30,
+        },
+      ],
+      thoughts: [],
+      thoughtGroups: [],
+    });
+
+    const exported = await exportBackup(testDb);
+    expect(exported.schemaVersion).toBe(2);
+    expect(exported.data.settings.github).toBeUndefined();
+    expect(exported.data.thoughtRecords[0].emotions[0].intensityBefore).toBe(8);
+    expect(exported.data.thoughtRecords[0].emotions[0].intensityAfter).toBe(3);
+
+    const v1Payload = JSON.stringify({
+      ...exported,
+      schemaVersion: 1,
+      data: {
+        ...exported.data,
+        thoughtRecords: [
+          {
+            ...exported.data.thoughtRecords[0],
+            emotions: [
+              { id: 'e1', emotionId: 'otti.kvidi', intensityBefore: 80 },
+            ],
+          },
+        ],
+      },
+    });
+    const parsedV1 = parseAndValidateBackup(v1Payload);
+    expect(parsedV1.ok).toBe(true);
+    if (!parsedV1.ok) return;
+    expect(parsedV1.backup.data.thoughtRecords[0].emotions[0].intensityBefore).toBe(8);
+
+    await restoreBackup(testDb, parsedV1.backup, 'merge');
+    expect((await testDb.settings.get('main'))?.github?.token).toBe('local-pat-secret');
+
+    await restoreBackup(testDb, parsedV1.backup, 'replace');
+    expect((await testDb.settings.get('main'))?.github?.token).toBe('local-pat-secret');
   });
 });

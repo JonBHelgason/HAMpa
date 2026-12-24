@@ -3,6 +3,8 @@ import {
   Check,
   Cloud,
   Download,
+  FileText,
+  Mail,
   Monitor,
   Moon,
   Plus,
@@ -15,7 +17,13 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_TAGS, RECOMMENDED_HEALTH_HABITS } from '../data/defaults';
+import {
+  createEmptyTagGroups,
+  DEFAULT_TAGS,
+  RECOMMENDED_HEALTH_HABITS,
+  TAG_GROUPS,
+  type TagGroupId,
+} from '../data/defaults';
 import {
   downloadBackupFile,
   exportBackup,
@@ -28,14 +36,28 @@ import {
   ensureSettings,
   getVisibleTags,
   useAppSettings,
+  useHealthCache,
 } from '../db/db';
-import type { HampaBackupV1, ThemePreference } from '../db/schema';
-import { isSyncConfigured, syncToHeilsugogn } from '../db/sync';
+import {
+  DEFAULT_GITHUB_BRANCH,
+  DEFAULT_GITHUB_OWNER,
+  DEFAULT_GITHUB_REPO,
+  isGitHubSyncConfigured,
+  pushHealthConfig,
+  syncAllWithGitHub,
+} from '../db/githubSync';
+import type {
+  HampaBackupV1,
+  RemoteHealthConfig,
+  ThemePreference,
+} from '../db/schema';
 import {
   formatIcelandicDate,
   formatTimeOfDay,
+  shiftDateKey,
   toDateKey,
 } from '../domain/dates';
+import { buildTextExport, shareOrDownloadText } from '../domain/textExport';
 import { applyTheme } from '../domain/theme';
 import { createId } from '../domain/thoughtRecord';
 
@@ -45,14 +67,29 @@ interface SettingsPageProps {
 
 export function SettingsPage({ onBack }: SettingsPageProps) {
   const settings = useAppSettings();
+  const cache = useHealthCache();
 
   const [newTag, setNewTag] = useState('');
+  const [newTagGroup, setNewTagGroup] = useState<TagGroupId>('tema');
   const [newHabit, setNewHabit] = useState('');
-  const [syncUrl, setSyncUrl] = useState('');
-  const [syncToken, setSyncToken] = useState('');
+
+  // GitHub sync fields
+  const [ghOwner, setGhOwner] = useState(DEFAULT_GITHUB_OWNER);
+  const [ghRepo, setGhRepo] = useState(DEFAULT_GITHUB_REPO);
+  const [ghBranch, setGhBranch] = useState(DEFAULT_GITHUB_BRANCH);
+  const [ghToken, setGhToken] = useState('');
   const [autoSync, setAutoSync] = useState(true);
-  const [syncLoaded, setSyncLoaded] = useState(false);
+  const [ghLoaded, setGhLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // Email digest toggle state
+  const [savingDigest, setSavingDigest] = useState(false);
+
+  // Text export state
+  const [exportFrom, setExportFrom] = useState(() => shiftDateKey(toDateKey(), -30));
+  const [exportTo, setExportTo] = useState(() => toDateKey());
+  const [includeHealthInTxt, setIncludeHealthInTxt] = useState(true);
+
   const [statusMessage, setStatusMessage] = useState<{
     type: 'ok' | 'error';
     text: string;
@@ -69,15 +106,17 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   useEffect(() => {
     ensureSettings()
       .then((s) => {
-        if (!syncLoaded) {
-          setSyncUrl(s.sync?.endpointUrl ?? '');
-          setSyncToken(s.sync?.syncToken ?? '');
-          setAutoSync(s.sync?.autoSync ?? true);
-          setSyncLoaded(true);
+        if (!ghLoaded) {
+          setGhOwner(s.github?.owner || DEFAULT_GITHUB_OWNER);
+          setGhRepo(s.github?.repo || DEFAULT_GITHUB_REPO);
+          setGhBranch(s.github?.branch || DEFAULT_GITHUB_BRANCH);
+          setGhToken(s.github?.token ?? '');
+          setAutoSync(s.github?.autoSync ?? true);
+          setGhLoaded(true);
         }
       })
       .catch(() => {});
-  }, [syncLoaded]);
+  }, [ghLoaded]);
 
   const handleThemeChange = async (theme: ThemePreference) => {
     const current = await ensureSettings();
@@ -92,39 +131,52 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     const matchedDefault = DEFAULT_TAGS.find(
       (d) => d.toLowerCase() === trimmed.toLowerCase(),
     );
-    if (matchedDefault) {
-      await db.settings.put({
-        ...current,
-        hiddenDefaultTags: current.hiddenDefaultTags.filter(
-          (h) => h !== matchedDefault,
-        ),
-      });
-    } else if (
-      !current.customTags.some(
+    const gCustom = current.groupedCustomTags ?? createEmptyTagGroups();
+    const nextGroupItems = gCustom[newTagGroup].some(
+      (t) => t.toLowerCase() === trimmed.toLowerCase(),
+    )
+      ? gCustom[newTagGroup]
+      : [...gCustom[newTagGroup], trimmed];
+
+    await db.settings.put({
+      ...current,
+      hiddenDefaultTags: matchedDefault
+        ? current.hiddenDefaultTags.filter((h) => h !== matchedDefault)
+        : current.hiddenDefaultTags,
+      customTags: current.customTags.some(
         (c) => c.toLowerCase() === trimmed.toLowerCase(),
       )
-    ) {
-      await db.settings.put({
-        ...current,
-        customTags: [...current.customTags, trimmed],
-      });
-    }
+        ? current.customTags
+        : [...current.customTags, trimmed],
+      groupedCustomTags: {
+        ...gCustom,
+        [newTagGroup]: nextGroupItems,
+      },
+    });
     setNewTag('');
   };
 
   const handleHideOrDeleteTag = async (tag: string) => {
     const current = await ensureSettings();
+    const gCustom = current.groupedCustomTags ?? createEmptyTagGroups();
+    const cleanedGroups = {
+      tema: gCustom.tema.filter((t) => t !== tag),
+      folk: gCustom.folk.filter((t) => t !== tag),
+      stadur: gCustom.stadur.filter((t) => t !== tag),
+    };
     if (DEFAULT_TAGS.includes(tag)) {
-      if (!current.hiddenDefaultTags.includes(tag)) {
-        await db.settings.put({
-          ...current,
-          hiddenDefaultTags: [...current.hiddenDefaultTags, tag],
-        });
-      }
+      await db.settings.put({
+        ...current,
+        hiddenDefaultTags: current.hiddenDefaultTags.includes(tag)
+          ? current.hiddenDefaultTags
+          : [...current.hiddenDefaultTags, tag],
+        groupedCustomTags: cleanedGroups,
+      });
     } else {
       await db.settings.put({
         ...current,
         customTags: current.customTags.filter((t) => t !== tag),
+        groupedCustomTags: cleanedGroups,
       });
     }
   };
@@ -196,58 +248,133 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     });
   };
 
-  const handleSaveSyncSettings = async () => {
+  const handleSaveGitHub = async () => {
     const current = await ensureSettings();
-    const cleanedUrl = syncUrl.trim();
-    const cleanedToken = syncToken.trim();
     await db.settings.put({
       ...current,
-      sync: {
-        endpointUrl: cleanedUrl,
-        syncToken: cleanedToken,
+      github: {
+        owner: ghOwner.trim() || DEFAULT_GITHUB_OWNER,
+        repo: ghRepo.trim() || DEFAULT_GITHUB_REPO,
+        branch: ghBranch.trim() || DEFAULT_GITHUB_BRANCH,
+        token: ghToken.trim(),
         autoSync,
-        lastSyncedAt: current.sync?.lastSyncedAt,
+        lastSyncedAt: current.github?.lastSyncedAt,
         lastSyncError: undefined,
       },
     });
     setStatusMessage({
       type: 'ok',
-      text:
-        cleanedUrl && cleanedToken
-          ? 'Tenging við Heilsugögn vistuð.'
-          : 'Samstillingarstillingar vistaðar (ótengt þar til bæði reitir eru fylltir).',
+      text: ghToken.trim()
+        ? 'GitHub-tenging vistuð á þessu tæki (aldrei sett í afrit).'
+        : 'Stillingar vistaðar (vantar PAT-lykil til að samstilla).',
     });
   };
 
   const handleSyncNow = async () => {
     if (syncing) return;
     setSyncing(true);
+    setStatusMessage(null);
     try {
       const current = await ensureSettings();
       await db.settings.put({
         ...current,
-        sync: {
-          endpointUrl: syncUrl.trim(),
-          syncToken: syncToken.trim(),
+        github: {
+          owner: ghOwner.trim() || DEFAULT_GITHUB_OWNER,
+          repo: ghRepo.trim() || DEFAULT_GITHUB_REPO,
+          branch: ghBranch.trim() || DEFAULT_GITHUB_BRANCH,
+          token: ghToken.trim(),
           autoSync,
-          lastSyncedAt: current.sync?.lastSyncedAt,
+          lastSyncedAt: current.github?.lastSyncedAt,
         },
       });
-      const res = await syncToHeilsugogn(db);
-      if (res.ok) {
-        setStatusMessage({
-          type: 'ok',
-          text: `Samstillt við Heilsugögn (${res.dailyCount ?? 0} dagar, ${res.feedCount ?? 0} færslur).`,
-        });
-      } else {
-        setStatusMessage({
-          type: 'error',
-          text: res.error ?? 'Samstilling mistókst.',
-        });
-      }
+      const res = await syncAllWithGitHub(db);
+      setStatusMessage({
+        type: 'ok',
+        text: `Samstillt! ${Object.keys(res.cache.garmin).length} Garmin-dagar, ${res.cache.weights.length} vigtanir og ${res.cache.summaries.length} yfirlit.`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'GitHub-samstilling mistókst.',
+      });
     } finally {
       setSyncing(false);
     }
+  };
+
+  const handleToggleDigest = async (
+    field: 'morningEnabled' | 'eveningEnabled',
+  ) => {
+    if (!isGitHubSyncConfigured(settings)) {
+      setStatusMessage({
+        type: 'error',
+        text: 'Tengdu GitHub fyrst til að stjórna morgun- og kvöldyfirlitum.',
+      });
+      return;
+    }
+    setSavingDigest(true);
+    try {
+      const currentConfig: RemoteHealthConfig = cache.config ?? {
+        email: {
+          recipient: '',
+          morningEnabled: true,
+          eveningEnabled: true,
+          morningTime: '09:00',
+          eveningTime: '20:00',
+          timezone: 'Atlantic/Reykjavik',
+        },
+        milestones: [],
+      };
+      const updated: RemoteHealthConfig = {
+        ...currentConfig,
+        email: {
+          ...currentConfig.email,
+          [field]: !currentConfig.email[field],
+        },
+      };
+      await pushHealthConfig(updated, db);
+      setStatusMessage({
+        type: 'ok',
+        text: 'Stillingar tölvupóstsyfirlita uppfærðar í GitHub (`data/config.json`).',
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gat ekki uppfært config.json.',
+      });
+    } finally {
+      setSavingDigest(false);
+    }
+  };
+
+  const handleTextExport = async () => {
+    const [thoughtRecords, quickMoods, diaryEntries] = await Promise.all([
+      db.thoughtRecords.toArray(),
+      db.quickMoods.toArray(),
+      db.diaryEntries.toArray(),
+    ]);
+    const txt = buildTextExport({
+      fromDateKey: exportFrom,
+      toDateKey: exportTo,
+      thoughtRecords,
+      quickMoods,
+      diaryEntries,
+      includeHealthSummary: includeHealthInTxt,
+      garmin: cache.garmin,
+      weights: cache.weights,
+    });
+    const mode = await shareOrDownloadText(
+      txt,
+      `hampa-yfirlit-${exportFrom}-${exportTo}.txt`,
+      `HAMpa yfirlit (${exportFrom} – ${exportTo})`,
+    );
+    setStatusMessage({
+      type: 'ok',
+      text:
+        mode === 'shared'
+          ? 'Textayfirlit sent í deilingarglugga.'
+          : 'Textaskrá (.txt) sótt.',
+    });
   };
 
   const handleExport = async () => {
@@ -255,7 +382,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     downloadBackupFile(backup, toDateKey());
     setStatusMessage({
       type: 'ok',
-      text: 'Afrit sótt sem JSON-skrá.',
+      text: 'Afrit sótt sem JSON-skrá (án GitHub-lykils).',
     });
   };
 
@@ -291,6 +418,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   const visibleTags = getVisibleTags(settings);
+  const digestEmail = cache.config?.email;
 
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-4">
@@ -327,6 +455,208 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           </button>
         </div>
       )}
+
+      {/* GitHub Sync */}
+      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
+              <Cloud className="h-4 w-4 text-[var(--accent)]" />
+              <span>GitHub-samstilling (heilsugogn)</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              Tengir HAMpa beint við einka-repo þitt á GitHub með Fine-grained
+              lykli (PAT) sem hefur <strong>Contents: Read and write</strong>{' '}
+              eingöngu á `heilsugogn`. Lykillinn er geymdur bara á þessu tæki.
+            </p>
+          </div>
+          {isGitHubSyncConfigured(settings) && (
+            <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
+              Tengt
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <label htmlFor="gh-owner" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Notandi (owner)
+            </label>
+            <input
+              id="gh-owner"
+              type="text"
+              value={ghOwner}
+              onChange={(e) => setGhOwner(e.target.value)}
+              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="gh-repo" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Repo
+            </label>
+            <input
+              id="gh-repo"
+              type="text"
+              value={ghRepo}
+              onChange={(e) => setGhRepo(e.target.value)}
+              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="gh-token" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+            GitHub Fine-grained Token (PAT)
+          </label>
+          <input
+            id="gh-token"
+            type="password"
+            value={ghToken}
+            onChange={(e) => setGhToken(e.target.value)}
+            placeholder="github_pat_..."
+            className="min-h-[42px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={autoSync}
+            onChange={(e) => setAutoSync(e.target.checked)}
+            className="h-4 w-4 rounded accent-[var(--accent)]"
+          />
+          <span>Samstilla sjálfkrafa við vistun</span>
+        </label>
+
+        {settings.github?.lastSyncedAt && (
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            Síðast samstillt:{' '}
+            {formatIcelandicDate(toDateKey(new Date(settings.github.lastSyncedAt)))}{' '}
+            kl. {formatTimeOfDay(settings.github.lastSyncedAt)}
+          </p>
+        )}
+
+        {settings.github?.lastSyncError && (
+          <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+            {settings.github.lastSyncError}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => void handleSaveGitHub()}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border bg-[var(--bg-page)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+          >
+            <Check className="h-4 w-4" />
+            <span>Vista tengingu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSyncNow()}
+            disabled={syncing || !ghToken.trim()}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncing ? 'Samstilli...' : 'Samstilla núna'}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Morning & Evening Digest Email Toggles */}
+      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
+        <div className="flex items-center gap-2">
+          <Mail className="h-4 w-4 text-[var(--accent)]" />
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">
+            Morgun- og kvöldyfirlit (Gmail)
+          </h2>
+        </div>
+        <p className="text-xs text-[var(--text-secondary)]">
+          Stýrir hvort tölvupóstur sé sendur á{' '}
+          <strong>{digestEmail?.recipient || 'þitt netfang'}</strong>.
+          Yfirlitin birtast alltaf á forsíðu HAMpa óháð þessu.
+        </p>
+
+        <div className="space-y-2">
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border bg-[var(--bg-page)] px-3.5 py-2.5 text-sm">
+            <span>Morgunyfirlit ({digestEmail?.morningTime ?? '09:00'})</span>
+            <input
+              type="checkbox"
+              checked={digestEmail?.morningEnabled ?? true}
+              disabled={savingDigest || !isGitHubSyncConfigured(settings)}
+              onChange={() => void handleToggleDigest('morningEnabled')}
+              className="h-4 w-4 rounded accent-[var(--accent)]"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border bg-[var(--bg-page)] px-3.5 py-2.5 text-sm">
+            <span>Kvöldyfirlit ({digestEmail?.eveningTime ?? '20:00'})</span>
+            <input
+              type="checkbox"
+              checked={digestEmail?.eveningEnabled ?? true}
+              disabled={savingDigest || !isGitHubSyncConfigured(settings)}
+              onChange={() => void handleToggleDigest('eveningEnabled')}
+              className="h-4 w-4 rounded accent-[var(--accent)]"
+            />
+          </label>
+        </div>
+      </section>
+
+      {/* Text Export (.txt) */}
+      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
+        <div className="flex items-center gap-2">
+          <FileText className="h-4 w-4 text-[var(--accent)]" />
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">
+            Textaskjals-útflutningur (.txt)
+          </h2>
+        </div>
+        <p className="text-xs text-[var(--text-secondary)]">
+          Hentugt yfirlit fyrir sálfræðing eða geðlækni.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <label htmlFor="export-from" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Frá
+            </label>
+            <input
+              id="export-from"
+              type="date"
+              value={exportFrom}
+              onChange={(e) => setExportFrom(e.target.value)}
+              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="export-to" className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Til
+            </label>
+            <input
+              id="export-to"
+              type="date"
+              value={exportTo}
+              onChange={(e) => setExportTo(e.target.value)}
+              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+            />
+          </div>
+        </div>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+          <input
+            type="checkbox"
+            checked={includeHealthInTxt}
+            onChange={(e) => setIncludeHealthInTxt(e.target.checked)}
+            className="h-4 w-4 rounded accent-[var(--accent)]"
+          />
+          <span>Hafa með stutt Garmin- og þyngdaryfirlit</span>
+        </label>
+        <button
+          type="button"
+          onClick={() => void handleTextExport()}
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border bg-[var(--bg-page)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+        >
+          <Download className="h-4 w-4 text-[var(--accent)]" />
+          <span>Deila / sækja .txt yfirlit</span>
+        </button>
+      </section>
 
       {/* Theme */}
       <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
@@ -367,8 +697,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             Merki (Dálkur 1)
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Þú getur bætt við merkjum og eytt eða falið hvaða merki sem er.
-            Gamlar skráningar halda sínum merkjum.
+            Flokkuð í Þema, Fólk og Staður. Gamlar skráningar halda sínum merkjum.
           </p>
         </div>
 
@@ -394,7 +723,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         {settings.hiddenDefaultTags.length > 0 && (
           <div className="space-y-1.5 rounded-xl bg-[var(--bg-page)] p-3">
             <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-              Falin sjálfgefin merki (pikkaðu til að endurheimta):
+              Falin sjálfgefin merki:
             </p>
             <div className="flex flex-wrap gap-1.5">
               {settings.hiddenDefaultTags.map((tag) => (
@@ -412,7 +741,19 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={newTagGroup}
+            onChange={(e) => setNewTagGroup(e.target.value as TagGroupId)}
+            aria-label="Merkjaflokkur"
+            className="min-h-[42px] rounded-xl border bg-[var(--bg-page)] px-2.5 text-xs text-[var(--text-primary)]"
+          >
+            {TAG_GROUPS.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.title}
+              </option>
+            ))}
+          </select>
           <input
             type="text"
             value={newTag}
@@ -444,8 +785,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
             Kvöldvenjur í dagbók
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Sérsníddu já/nei atriðin í kvöldhluta dagbókarinnar. Fyrri dagar
-            halda sínum eldri svörum.
+            Sérsníddu já/nei atriðin í kvöldhluta dagbókarinnar.
           </p>
         </div>
 
@@ -509,120 +849,14 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </button>
       </section>
 
-      {/* Heilsugögn Cloud Sync */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
-              <Cloud className="h-4 w-4 text-[var(--accent)]" />
-              <span>Samstilling við Heilsugögn (Google Sheets)</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Sendir dagbók, líðan og hugsanaskrár sjálfkrafa í Heilsuskrá á
-              Google Drive (í gegnum þitt eigið Google Apps Script).
-            </p>
-          </div>
-          {isSyncConfigured(settings.sync) && (
-            <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-              Tengt
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-2.5">
-          <div className="space-y-1">
-            <label
-              htmlFor="sync-endpoint-url"
-              className="block text-xs font-medium text-[var(--text-primary)]"
-            >
-              Apps Script vefslóð (Web App URL)
-            </label>
-            <input
-              id="sync-endpoint-url"
-              type="url"
-              value={syncUrl}
-              onChange={(e) => setSyncUrl(e.target.value)}
-              placeholder="https://script.google.com/macros/s/.../exec"
-              className="min-h-[42px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="sync-token"
-              className="block text-xs font-medium text-[var(--text-primary)]"
-            >
-              Samstillingarlykill (SYNC_TOKEN)
-            </label>
-            <input
-              id="sync-token"
-              type="password"
-              value={syncToken}
-              onChange={(e) => setSyncToken(e.target.value)}
-              placeholder="Þitt leyniorð úr Apps Script"
-              className="min-h-[42px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-            <input
-              type="checkbox"
-              checked={autoSync}
-              onChange={(e) => setAutoSync(e.target.checked)}
-              className="h-4 w-4 rounded accent-[var(--accent)]"
-            />
-            <span>Samstilla sjálfkrafa við vistun</span>
-          </label>
-        </div>
-
-        {settings.sync?.lastSyncedAt && (
-          <p className="text-[11px] text-[var(--text-secondary)]">
-            Síðast samstillt:{' '}
-            {formatIcelandicDate(
-              toDateKey(new Date(settings.sync.lastSyncedAt)),
-            )}{' '}
-            kl. {formatTimeOfDay(settings.sync.lastSyncedAt)}
-          </p>
-        )}
-
-        {settings.sync?.lastSyncError && (
-          <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-            {settings.sync.lastSyncError}
-          </p>
-        )}
-
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <button
-            type="button"
-            onClick={() => void handleSaveSyncSettings()}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border bg-[var(--bg-page)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-          >
-            <Check className="h-4 w-4" />
-            <span>Vista tengingu</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleSyncNow()}
-            disabled={syncing || !syncUrl.trim() || !syncToken.trim()}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Samstilli...' : 'Samstilla núna'}</span>
-          </button>
-        </div>
-      </section>
-
       {/* Backup & Restore */}
       <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
         <div>
           <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Afrit og endurheimt
+            Afrit og endurheimt (JSON)
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Öll gögn eru geymd eingöngu í þessum vafra. Taktu reglulega afrit
-            til að geta flutt eða endurheimt gögnin — bæði HAMpa-afrit og eldri
-            JSON-afrit úr Hugsanaskrá virka.
+            GitHub-lykill (PAT) er aldrei settur í útflutt afrit.
           </p>
         </div>
 
@@ -737,14 +971,14 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
                     <button
                       type="button"
                       onClick={() => setConfirmReplace(false)}
-                      className="flex-1 min-h-[40px] rounded-lg border bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)]"
+                      className="min-h-[40px] flex-1 rounded-lg border bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)]"
                     >
                       Hætta við
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleConfirmRestore('replace')}
-                      className="flex-1 min-h-[40px] rounded-lg bg-[var(--danger)] text-xs font-semibold text-white"
+                      className="min-h-[40px] flex-1 rounded-lg bg-[var(--danger)] text-xs font-semibold text-white"
                     >
                       Já, yfirskrifa allt
                     </button>

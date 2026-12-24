@@ -1,13 +1,56 @@
-export const DEFAULT_TAGS: string[] = [
-  'Vinna',
-  'Fjölskylda',
-  'Svefn',
-  'Heilsa',
-  'Félagslíf',
-  'Fjármál',
-  'Heimili',
-  'Álag',
+import type { TagGroupMap } from '../db/schema';
+
+export type TagGroupId = keyof TagGroupMap;
+
+export interface TagGroupDef {
+  id: TagGroupId;
+  title: string;
+  items: string[];
+}
+
+export const TAG_GROUPS: TagGroupDef[] = [
+  {
+    id: 'tema',
+    title: 'Þema',
+    items: ['Vinna', 'Hvíld', 'Hreyfing', 'Matur', 'Svefn', 'Heilsa', 'Fjármál', 'Álag'],
+  },
+  {
+    id: 'folk',
+    title: 'Fólk',
+    items: ['Ein/n', 'Fjölskylda', 'Vinir', 'Vinnufélagar', 'Félagslíf'],
+  },
+  {
+    id: 'stadur',
+    title: 'Staður',
+    items: ['Heima', 'Vinna', 'Úti', 'Í bíl', 'Heimili'],
+  },
 ];
+
+export const DEFAULT_TAGS: string[] = Array.from(
+  new Set(TAG_GROUPS.flatMap((g) => g.items)),
+);
+
+export function createEmptyTagGroups(): TagGroupMap {
+  return { tema: [], folk: [], stadur: [] };
+}
+
+export function flattenTagGroups(groups?: TagGroupMap): string[] {
+  if (!groups) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const key of ['tema', 'folk', 'stadur'] as TagGroupId[]) {
+    for (const raw of groups[key] ?? []) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        out.push(trimmed);
+      }
+    }
+  }
+  return out;
+}
 
 export interface DefaultHabitTemplate {
   id: string;

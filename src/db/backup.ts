@@ -1,4 +1,5 @@
 import { createDefaultSettings, db, type HampaDB } from './db';
+import { normalizeIntensityTo10 } from '../data/emotionWheel';
 import {
   convertLegacyBackup,
   isLegacyHugsanaskraBackup,
@@ -8,6 +9,7 @@ import type {
   DiaryEntry,
   HampaBackupV1,
   QuickMoodEntry,
+  TagGroupMap,
   ThoughtRecord,
 } from './schema';
 
@@ -23,6 +25,33 @@ export type ParseBackupResult =
   | { ok: true; backup: HampaBackupV1; summary: BackupSummary }
   | { ok: false; error: string };
 
+export function normalizeThoughtRecordIntensities(
+  record: ThoughtRecord,
+): ThoughtRecord {
+  return {
+    ...record,
+    emotions: record.emotions.map((em) => ({
+      ...em,
+      intensityBefore: normalizeIntensityTo10(em.intensityBefore),
+      ...(typeof em.intensityAfter === 'number'
+        ? { intensityAfter: normalizeIntensityTo10(em.intensityAfter) }
+        : {}),
+    })),
+  };
+}
+
+export function normalizeQuickMoodIntensities(
+  mood: QuickMoodEntry,
+): QuickMoodEntry {
+  return {
+    ...mood,
+    emotions: mood.emotions.map((em) => ({
+      ...em,
+      intensity: normalizeIntensityTo10(em.intensity),
+    })),
+  };
+}
+
 export async function exportBackup(database: HampaDB = db): Promise<HampaBackupV1> {
   const [thoughtRecords, quickMoods, diaryEntries, maybeSettings] =
     await Promise.all([
@@ -33,16 +62,16 @@ export async function exportBackup(database: HampaDB = db): Promise<HampaBackupV
     ]);
 
   const rawSettings = maybeSettings ?? createDefaultSettings();
-  const { sync: _omittedSync, ...exportableSettings } = rawSettings;
-  void _omittedSync;
+  const { github: _omittedGitHub, ...exportableSettings } = rawSettings;
+  void _omittedGitHub;
 
   return {
     app: 'HAMpa',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     data: {
-      thoughtRecords,
-      quickMoods,
+      thoughtRecords: thoughtRecords.map(normalizeThoughtRecordIntensities),
+      quickMoods: quickMoods.map(normalizeQuickMoodIntensities),
       diaryEntries,
       settings: exportableSettings,
     },
@@ -101,6 +130,17 @@ function isValidDiaryEntry(item: unknown): item is DiaryEntry {
   );
 }
 
+function normalizeTagGroupMap(raw: unknown): TagGroupMap | undefined {
+  if (!isObjectRecord(raw)) return undefined;
+  const pick = (v: unknown) =>
+    Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : [];
+  return {
+    tema: pick(raw.tema),
+    folk: pick(raw.folk),
+    stadur: pick(raw.stadur),
+  };
+}
+
 export function parseAndValidateBackup(rawText: string): ParseBackupResult {
   let parsed: unknown;
   try {
@@ -127,7 +167,7 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
     };
   }
 
-  if (parsed.schemaVersion !== 1) {
+  if (parsed.schemaVersion !== 1 && parsed.schemaVersion !== 2) {
     return {
       ok: false,
       error: `Óþekkt útgáfunúmer afrits (${String(parsed.schemaVersion)}).`,
@@ -162,6 +202,8 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
     ? (data.settings as Partial<AppSettings>)
     : {};
   const defaults = createDefaultSettings();
+  const groupedCustomTags = normalizeTagGroupMap(rawSettings.groupedCustomTags);
+  const groupedHiddenTags = normalizeTagGroupMap(rawSettings.groupedHiddenTags);
   const normalizedSettings: AppSettings = {
     id: 'main',
     theme:
@@ -178,6 +220,8 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
           (t): t is string => typeof t === 'string',
         )
       : defaults.hiddenDefaultTags,
+    ...(groupedCustomTags ? { groupedCustomTags } : {}),
+    ...(groupedHiddenTags ? { groupedHiddenTags } : {}),
     eveningHabits: Array.isArray(rawSettings.eveningHabits)
       ? rawSettings.eveningHabits.filter(
           (h): h is AppSettings['eveningHabits'][number] =>
@@ -189,16 +233,19 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
       : defaults.eveningHabits,
   };
 
+  const thoughtRecords = data.thoughtRecords.map(normalizeThoughtRecordIntensities);
+  const quickMoods = data.quickMoods.map(normalizeQuickMoodIntensities);
+
   const backup: HampaBackupV1 = {
     app: 'HAMpa',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt:
       typeof parsed.exportedAt === 'string'
         ? parsed.exportedAt
         : new Date().toISOString(),
     data: {
-      thoughtRecords: data.thoughtRecords,
-      quickMoods: data.quickMoods,
+      thoughtRecords,
+      quickMoods,
       diaryEntries: data.diaryEntries,
       settings: normalizedSettings,
     },
@@ -216,7 +263,7 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
   };
 }
 
-function mergeDiaryEntry(local: DiaryEntry, incoming: DiaryEntry): DiaryEntry {
+export function mergeDiaryEntry(local: DiaryEntry, incoming: DiaryEntry): DiaryEntry {
   const incomingIsNewer = incoming.updatedAt > local.updatedAt;
   const morning =
     local.morning && incoming.morning
@@ -239,7 +286,24 @@ function mergeDiaryEntry(local: DiaryEntry, incoming: DiaryEntry): DiaryEntry {
   };
 }
 
-function mergeSettings(local: AppSettings, incoming: AppSettings): AppSettings {
+function mergeTagGroupMaps(
+  a?: TagGroupMap,
+  b?: TagGroupMap,
+): TagGroupMap | undefined {
+  if (!a && !b) return undefined;
+  const union = (x: string[] = [], y: string[] = []) =>
+    Array.from(new Set([...x, ...y]));
+  return {
+    tema: union(a?.tema, b?.tema),
+    folk: union(a?.folk, b?.folk),
+    stadur: union(a?.stadur, b?.stadur),
+  };
+}
+
+export function mergeSettings(
+  local: AppSettings,
+  incoming: AppSettings,
+): AppSettings {
   const customTagsSet = new Set([...local.customTags, ...incoming.customTags]);
   const hiddenSet = new Set([
     ...local.hiddenDefaultTags,
@@ -251,13 +315,23 @@ function mergeSettings(local: AppSettings, incoming: AppSettings): AppSettings {
       habitMap.set(habit.id, habit);
     }
   }
+  const groupedCustomTags = mergeTagGroupMaps(
+    local.groupedCustomTags,
+    incoming.groupedCustomTags,
+  );
+  const groupedHiddenTags = mergeTagGroupMaps(
+    local.groupedHiddenTags,
+    incoming.groupedHiddenTags,
+  );
   return {
     id: 'main',
     theme: local.theme,
     customTags: Array.from(customTagsSet),
     hiddenDefaultTags: Array.from(hiddenSet),
+    ...(groupedCustomTags ? { groupedCustomTags } : {}),
+    ...(groupedHiddenTags ? { groupedHiddenTags } : {}),
     eveningHabits: Array.from(habitMap.values()),
-    ...(local.sync ? { sync: local.sync } : {}),
+    ...(local.github ? { github: local.github } : {}),
   };
 }
 
@@ -266,6 +340,13 @@ export async function restoreBackup(
   backup: HampaBackupV1,
   mode: 'merge' | 'replace',
 ): Promise<void> {
+  const normalizedThoughts = backup.data.thoughtRecords.map(
+    normalizeThoughtRecordIntensities,
+  );
+  const normalizedMoods = backup.data.quickMoods.map(
+    normalizeQuickMoodIntensities,
+  );
+
   await database.transaction(
     'rw',
     database.thoughtRecords,
@@ -281,11 +362,11 @@ export async function restoreBackup(
           database.diaryEntries.clear(),
           database.settings.clear(),
         ]);
-        if (backup.data.thoughtRecords.length > 0) {
-          await database.thoughtRecords.bulkPut(backup.data.thoughtRecords);
+        if (normalizedThoughts.length > 0) {
+          await database.thoughtRecords.bulkPut(normalizedThoughts);
         }
-        if (backup.data.quickMoods.length > 0) {
-          await database.quickMoods.bulkPut(backup.data.quickMoods);
+        if (normalizedMoods.length > 0) {
+          await database.quickMoods.bulkPut(normalizedMoods);
         }
         if (backup.data.diaryEntries.length > 0) {
           await database.diaryEntries.bulkPut(backup.data.diaryEntries);
@@ -293,7 +374,7 @@ export async function restoreBackup(
         await database.settings.put({
           ...backup.data.settings,
           id: 'main',
-          ...(currentSettings?.sync ? { sync: currentSettings.sync } : {}),
+          ...(currentSettings?.github ? { github: currentSettings.github } : {}),
         });
         return;
       }
@@ -308,7 +389,7 @@ export async function restoreBackup(
         ]);
 
       const thoughtMap = new Map(existingThoughts.map((r) => [r.id, r]));
-      for (const incoming of backup.data.thoughtRecords) {
+      for (const incoming of normalizedThoughts) {
         const local = thoughtMap.get(incoming.id);
         if (!local || incoming.updatedAt > local.updatedAt) {
           thoughtMap.set(incoming.id, incoming);
@@ -316,7 +397,7 @@ export async function restoreBackup(
       }
 
       const moodMap = new Map(existingMoods.map((m) => [m.id, m]));
-      for (const incoming of backup.data.quickMoods) {
+      for (const incoming of normalizedMoods) {
         const local = moodMap.get(incoming.id);
         if (!local || incoming.updatedAt > local.updatedAt) {
           moodMap.set(incoming.id, incoming);

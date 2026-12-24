@@ -1,7 +1,10 @@
 import { getDistortionById } from '../data/distortions';
-import { getEmotionById, type CoreEmotionId } from '../data/emotionWheel';
-import type { ThoughtRecord } from '../db/schema';
-import { shiftDateKey, toDateKey } from './dates';
+import {
+  normalizeIntensityTo10,
+  resolveEmotionDisplay,
+} from '../data/emotionWheel';
+import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
+import { getMondayOfWeek, shiftDateKey, toDateKey } from './dates';
 
 export type PatternTimeRange = '7d' | '30d' | 'all';
 
@@ -14,13 +17,15 @@ export function filterByTimeRange<T extends { dateKey: string }>(
   const todayKey = toDateKey(now);
   const daysBack = range === '7d' ? 6 : 29;
   const cutoffKey = shiftDateKey(todayKey, -daysBack);
-  return items.filter((item) => item.dateKey >= cutoffKey && item.dateKey <= todayKey);
+  return items.filter(
+    (item) => item.dateKey >= cutoffKey && item.dateKey <= todayKey,
+  );
 }
 
 export interface TagEmotionInsight {
   emotionId: string;
   label: string;
-  coreId: CoreEmotionId;
+  coreId: string;
   ringColor: string;
   count: number;
   avgIntensity: number;
@@ -32,15 +37,16 @@ export interface TagPattern {
   topEmotions: TagEmotionInsight[];
 }
 
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
 export function computeTagPatterns(records: ThoughtRecord[]): TagPattern[] {
   const byTag = new Map<
     string,
     {
       count: number;
-      emotions: Map<
-        string,
-        { count: number; totalIntensity: number }
-      >;
+      emotions: Map<string, { count: number; totalIntensity: number }>;
     }
   >();
 
@@ -59,7 +65,7 @@ export function computeTagPatterns(records: ThoughtRecord[]): TagPattern[] {
           totalIntensity: 0,
         };
         prev.count += 1;
-        prev.totalIntensity += em.intensityBefore;
+        prev.totalIntensity += normalizeIntensityTo10(em.intensityBefore);
         bucket.emotions.set(em.emotionId, prev);
       }
     }
@@ -69,15 +75,14 @@ export function computeTagPatterns(records: ThoughtRecord[]): TagPattern[] {
   for (const [tag, data] of byTag.entries()) {
     const topEmotions: TagEmotionInsight[] = [];
     for (const [emotionId, stat] of data.emotions.entries()) {
-      const node = getEmotionById(emotionId);
-      if (!node) continue;
+      const display = resolveEmotionDisplay(emotionId);
       topEmotions.push({
         emotionId,
-        label: node.label,
-        coreId: node.coreId,
-        ringColor: node.ringColor,
+        label: display.label,
+        coreId: display.groupKey,
+        ringColor: display.ringColor,
         count: stat.count,
-        avgIntensity: Math.round(stat.totalIntensity / stat.count),
+        avgIntensity: round1(stat.totalIntensity / stat.count),
       });
     }
     topEmotions.sort(
@@ -92,6 +97,107 @@ export function computeTagPatterns(records: ThoughtRecord[]): TagPattern[] {
 
   results.sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'is'));
   return results;
+}
+
+export interface WeeklyCountBar {
+  weekStartKey: string;
+  label: string;
+  thoughtsCount: number;
+  moodsCount: number;
+  total: number;
+}
+
+export function computeWeeklyCounts(
+  records: ThoughtRecord[],
+  moods: QuickMoodEntry[],
+  now: Date = new Date(),
+  weekCount = 8,
+): WeeklyCountBar[] {
+  const currentMondayKey = toDateKey(getMondayOfWeek(now));
+  const buckets = new Map<string, WeeklyCountBar>();
+
+  for (let i = weekCount - 1; i >= 0; i--) {
+    const weekStartKey = shiftDateKey(currentMondayKey, -i * 7);
+    const [, mm, dd] = weekStartKey.split('-');
+    buckets.set(weekStartKey, {
+      weekStartKey,
+      label: `${Number(dd)}.${Number(mm)}.`,
+      thoughtsCount: 0,
+      moodsCount: 0,
+      total: 0,
+    });
+  }
+
+  for (const r of records) {
+    const d = new Date(`${r.dateKey}T12:00:00`);
+    if (Number.isNaN(d.getTime())) continue;
+    const wk = toDateKey(getMondayOfWeek(d));
+    const bucket = buckets.get(wk);
+    if (!bucket) continue;
+    bucket.thoughtsCount += 1;
+    bucket.total += 1;
+  }
+
+  for (const m of moods) {
+    const d = new Date(`${m.dateKey}T12:00:00`);
+    if (Number.isNaN(d.getTime())) continue;
+    const wk = toDateKey(getMondayOfWeek(d));
+    const bucket = buckets.get(wk);
+    if (!bucket) continue;
+    bucket.moodsCount += 1;
+    bucket.total += 1;
+  }
+
+  return Array.from(buckets.values());
+}
+
+export interface TopEmotionBar {
+  emotionId: string;
+  label: string;
+  ringColor: string;
+  count: number;
+  avgIntensity: number;
+}
+
+export function computeTopEmotions(
+  records: ThoughtRecord[],
+  moods: QuickMoodEntry[],
+  limit = 10,
+): TopEmotionBar[] {
+  const stats = new Map<string, { count: number; totalIntensity: number }>();
+
+  const add = (emotionId: string, intensity: number) => {
+    const prev = stats.get(emotionId) ?? { count: 0, totalIntensity: 0 };
+    prev.count += 1;
+    prev.totalIntensity += normalizeIntensityTo10(intensity);
+    stats.set(emotionId, prev);
+  };
+
+  for (const r of records) {
+    for (const em of r.emotions) {
+      add(em.emotionId, em.intensityBefore);
+    }
+  }
+  for (const m of moods) {
+    for (const em of m.emotions) {
+      add(em.emotionId, em.intensity);
+    }
+  }
+
+  const out: TopEmotionBar[] = [];
+  for (const [emotionId, st] of stats.entries()) {
+    const display = resolveEmotionDisplay(emotionId);
+    out.push({
+      emotionId,
+      label: display.label,
+      ringColor: display.ringColor,
+      count: st.count,
+      avgIntensity: round1(st.totalIntensity / st.count),
+    });
+  }
+
+  out.sort((a, b) => b.count - a.count || b.avgIntensity - a.avgIntensity);
+  return out.slice(0, limit);
 }
 
 export interface DistortionPattern {
@@ -165,7 +271,9 @@ export function computeReappraisalComparison(
 
   for (const record of eligible) {
     const activeGroupIds = new Set(
-      record.thoughts.filter((t) => t.text.trim().length > 0).map((t) => t.groupId),
+      record.thoughts
+        .filter((t) => t.text.trim().length > 0)
+        .map((t) => t.groupId),
     );
     for (const group of record.thoughtGroups) {
       if (!activeGroupIds.has(group.id)) continue;
@@ -180,10 +288,12 @@ export function computeReappraisalComparison(
 
     for (const em of record.emotions) {
       if (typeof em.intensityAfter !== 'number') continue;
-      emotionSumBefore += em.intensityBefore;
-      emotionSumAfter += em.intensityAfter;
+      const before = normalizeIntensityTo10(em.intensityBefore);
+      const after = normalizeIntensityTo10(em.intensityAfter);
+      emotionSumBefore += before;
+      emotionSumAfter += after;
       emotionCount += 1;
-      if (em.intensityAfter < em.intensityBefore) {
+      if (after < before) {
         emotionImproved += 1;
       }
     }
@@ -194,9 +304,9 @@ export function computeReappraisalComparison(
   const avgBeliefAfter =
     beliefCount > 0 ? Math.round(beliefSumAfter / beliefCount) : null;
   const avgEmotionBefore =
-    emotionCount > 0 ? Math.round(emotionSumBefore / emotionCount) : null;
+    emotionCount > 0 ? round1(emotionSumBefore / emotionCount) : null;
   const avgEmotionAfter =
-    emotionCount > 0 ? Math.round(emotionSumAfter / emotionCount) : null;
+    emotionCount > 0 ? round1(emotionSumAfter / emotionCount) : null;
 
   return {
     beliefCount,
@@ -213,7 +323,7 @@ export function computeReappraisalComparison(
     avgEmotionAfter,
     emotionDelta:
       avgEmotionBefore !== null && avgEmotionAfter !== null
-        ? avgEmotionAfter - avgEmotionBefore
+        ? round1(avgEmotionAfter - avgEmotionBefore)
         : null,
     emotionImprovedPct:
       emotionCount > 0
