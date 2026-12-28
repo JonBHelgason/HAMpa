@@ -1,15 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type {
   DiaryEntry,
   GarminDayRecord,
   HealthMilestone,
   WeightEntry,
 } from '../../db/schema';
-import { getMondayOfWeek, shiftDateKey, toDateKey } from '../../domain/dates';
+import {
+  getMondayOfWeek,
+  parseDateKey,
+  shiftDateKey,
+  toDateKey,
+} from '../../domain/dates';
 
 export type HealthTimeframe = '7d' | '30d' | '90d' | '1y' | '6y';
 
-interface AggregatedPoint {
+export interface AggregatedPoint {
   key: string;
   label: string;
   startDate: string;
@@ -85,19 +90,38 @@ export function buildHealthSeries(
   const sortedDates = Array.from(allDatesSet).sort();
   if (sortedDates.length === 0) return [];
 
-  const bucketFn = (dk: string): { key: string; label: string } => {
+  const bucketFn = (
+    dk: string,
+  ): { key: string; label: string; startDate: string; endDate: string } => {
     if (timeframe === '1y') {
-      const monday = toDateKey(getMondayOfWeek(new Date(`${dk}T12:00:00`)));
+      const monday = toDateKey(getMondayOfWeek(parseDateKey(dk)));
+      const sunday = shiftDateKey(monday, 6);
       const [, mm, dd] = monday.split('-');
-      return { key: monday, label: `${Number(dd)}.${Number(mm)}.` };
+      return {
+        key: monday,
+        label: `${Number(dd)}.${Number(mm)}.`,
+        startDate: monday,
+        endDate: sunday,
+      };
     }
     if (timeframe === '6y') {
       const ym = dk.slice(0, 7);
       const [yy, mm] = ym.split('-');
-      return { key: ym, label: `${Number(mm)}/${yy.slice(2)}` };
+      const monthEnd = toDateKey(new Date(Number(yy), Number(mm), 0, 12, 0, 0, 0));
+      return {
+        key: ym,
+        label: `${Number(mm)}/${yy.slice(2)}`,
+        startDate: `${ym}-01`,
+        endDate: monthEnd,
+      };
     }
     const [, mm, dd] = dk.split('-');
-    return { key: dk, label: `${Number(dd)}.${Number(mm)}.` };
+    return {
+      key: dk,
+      label: `${Number(dd)}.${Number(mm)}.`,
+      startDate: dk,
+      endDate: dk,
+    };
   };
 
   const buckets = new Map<
@@ -119,13 +143,13 @@ export function buildHealthSeries(
   >();
 
   for (const dk of sortedDates) {
-    const { key, label } = bucketFn(dk);
+    const { key, label, startDate, endDate } = bucketFn(dk);
     let b = buckets.get(key);
     if (!b) {
       b = {
         label,
-        startDate: dk,
-        endDate: dk,
+        startDate,
+        endDate,
         sleepHrs: [],
         sleepScore: [],
         hrvMs: [],
@@ -202,15 +226,34 @@ function buildLinePath(
   return d.trim();
 }
 
-function findMilestoneX(
+export function findMilestoneX(
   series: AggregatedPoint[],
   milestoneDate: string,
   xForIndex: (i: number) => number,
 ): number | null {
-  const idx = series.findIndex(
+  if (series.length === 0) return null;
+  const firstStart = series[0].startDate;
+  const lastEnd = series[series.length - 1].endDate;
+  if (milestoneDate < firstStart || milestoneDate > lastEnd) return null;
+
+  const exactIdx = series.findIndex(
     (p) => p.startDate <= milestoneDate && p.endDate >= milestoneDate,
   );
-  if (idx >= 0) return xForIndex(idx);
+  if (exactIdx >= 0) return xForIndex(exactIdx);
+
+  // Sparse daily series (e.g. 90d): interpolate between surrounding buckets.
+  for (let i = 0; i < series.length - 1; i++) {
+    const prev = series[i];
+    const next = series[i + 1];
+    if (prev.endDate < milestoneDate && next.startDate > milestoneDate) {
+      const prevMs = parseDateKey(prev.endDate).getTime();
+      const nextMs = parseDateKey(next.startDate).getTime();
+      const targetMs = parseDateKey(milestoneDate).getTime();
+      const span = nextMs - prevMs;
+      const ratio = span > 0 ? Math.max(0, Math.min(1, (targetMs - prevMs) / span)) : 0.5;
+      return xForIndex(i) + (xForIndex(i + 1) - xForIndex(i)) * ratio;
+    }
+  }
   return null;
 }
 
@@ -252,23 +295,22 @@ export function HealthCharts({
   const [moodMetric, setMoodMetric] = useState<MoodMetricKey>('moodAvg');
   const [activeIdx1, setActiveIdx1] = useState<number | null>(null);
   const [activeIdx2, setActiveIdx2] = useState<number | null>(null);
+  const clipId1 = useId().replace(/:/g, '');
+  const clipId2 = useId().replace(/:/g, '');
+
+  useEffect(() => {
+    setActiveIdx1(null);
+    setActiveIdx2(null);
+  }, [timeframe]);
 
   const series = useMemo(
     () => buildHealthSeries(timeframe, garmin, weights, diaryEntries),
     [timeframe, garmin, weights, diaryEntries],
   );
 
-  const primaryMilestone = useMemo(
-    () =>
-      milestones.find((m) => m.type === 'medication') ??
-      milestones[milestones.length - 1] ??
-      null,
-    [milestones],
-  );
-
   const W = 560;
-  const H = 210;
-  const PAD = { top: 22, right: 38, bottom: 26, left: 38 };
+  const H = 216;
+  const PAD = { top: 28, right: 38, bottom: 26, left: 38 };
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
 
@@ -283,12 +325,23 @@ export function HealthCharts({
   const gVals = series
     .map((p) => p[garminMetric])
     .filter((v): v is number => typeof v === 'number');
-  const gMin = gMeta.min ?? (gVals.length ? Math.floor(Math.min(...gVals) * 0.9) : 0);
-  const gMax = gMeta.max ?? (gVals.length ? Math.ceil(Math.max(...gVals) * 1.1) : 100);
+  const rawMin = gVals.length ? Math.min(...gVals) : 0;
+  const rawMax = gVals.length ? Math.max(...gVals) : 100;
+  const gMin =
+    garminMetric === 'sleepHrs'
+      ? Math.min(gMeta.min ?? 3, Math.max(0, Math.floor(rawMin)))
+      : (gMeta.min ?? (gVals.length ? Math.floor(rawMin * 0.9) : 0));
+  const gMax =
+    garminMetric === 'sleepHrs'
+      ? Math.max(gMeta.max ?? 11, Math.min(16, Math.ceil(rawMax)))
+      : (gMeta.max ?? (gVals.length ? Math.ceil(rawMax * 1.1) : 100));
   const gSpan = Math.max(1, gMax - gMin);
 
-  const yGarmin = (v: number) => PAD.top + plotH - ((v - gMin) / gSpan) * plotH;
-  const yMood = (v: number) => PAD.top + plotH - ((v - 1) / 4) * plotH;
+  const clampY = (y: number) => Math.max(PAD.top, Math.min(PAD.top + plotH, y));
+  const yGarmin = (v: number) =>
+    clampY(PAD.top + plotH - ((v - gMin) / gSpan) * plotH);
+  const yMood = (v: number) =>
+    clampY(PAD.top + plotH - ((v - 1) / 4) * plotH);
 
   const garminPath = buildLinePath(
     series.map((p, i) => {
@@ -316,7 +369,8 @@ export function HealthCharts({
   const wMax = weightVals.length ? Math.ceil(Math.max(...weightVals) + 2) : 120;
   const wSpan = Math.max(1, wMax - wMin);
 
-  const yWeight = (v: number) => PAD.top + plotH - ((v - wMin) / wSpan) * plotH;
+  const yWeight = (v: number) =>
+    clampY(PAD.top + plotH - ((v - wMin) / wSpan) * plotH);
   const weightPath = buildLinePath(
     series.map((p, i) =>
       typeof p.weightKg === 'number'
@@ -325,9 +379,27 @@ export function HealthCharts({
     ),
   );
 
-  const milestoneX = primaryMilestone
-    ? findMilestoneX(series, primaryMilestone.dateKey, xFor)
-    : null;
+  const visibleMilestones = useMemo(() => {
+    const items = milestones
+      .map((m) => ({
+        milestone: m,
+        x: findMilestoneX(series, m.dateKey, xFor),
+      }))
+      .filter(
+        (item): item is { milestone: HealthMilestone; x: number } =>
+          item.x !== null,
+      )
+      .sort((a, b) => a.x - b.x);
+
+    return items.map((item, idx) => {
+      const prev = items[idx - 1];
+      const stagger = prev && item.x - prev.x < 95 ? (idx % 2 === 1 ? 11 : 0) : 0;
+      return {
+        ...item,
+        labelY: PAD.top - 6 - stagger,
+      };
+    });
+  }, [milestones, series]);
 
   const barWidth =
     series.length > 0 ? Math.max(2, Math.min(18, (plotW / series.length) * 0.65)) : 8;
@@ -341,8 +413,14 @@ export function HealthCharts({
     return idxs;
   }, [series]);
 
-  const active1 = activeIdx1 !== null ? series[activeIdx1] : series[series.length - 1];
-  const active2 = activeIdx2 !== null ? series[activeIdx2] : series[series.length - 1];
+  const active1 =
+    activeIdx1 !== null && activeIdx1 < series.length
+      ? series[activeIdx1]
+      : series[series.length - 1];
+  const active2 =
+    activeIdx2 !== null && activeIdx2 < series.length
+      ? series[activeIdx2]
+      : series[series.length - 1];
 
   const avgSteps = mean(stepVals);
   const latestWeight = weightVals.length > 0 ? weightVals[weightVals.length - 1] : null;
@@ -437,6 +515,12 @@ export function HealthCharts({
           aria-label="Línurit yfir svefn og endurheimt samanborið við líðan"
           onMouseLeave={() => setActiveIdx1(null)}
         >
+          <defs>
+            <clipPath id={clipId1}>
+              <rect x={PAD.left} y={PAD.top - 4} width={plotW} height={plotH + 8} />
+            </clipPath>
+          </defs>
+
           {/* Horizontal gridlines */}
           {[0, 0.25, 0.5, 0.75, 1].map((t) => {
             const y = PAD.top + plotH * (1 - t);
@@ -475,70 +559,70 @@ export function HealthCharts({
             );
           })}
 
-          {/* Bupropion milestone line */}
-          {milestoneX !== null && primaryMilestone && (
-            <g>
+          {/* Milestone lines */}
+          {visibleMilestones.map(({ milestone, x, labelY }) => (
+            <g key={`${milestone.dateKey}-${milestone.label}`}>
               <line
-                x1={milestoneX}
+                x1={x}
                 y1={PAD.top}
-                x2={milestoneX}
+                x2={x}
                 y2={PAD.top + plotH}
                 stroke="#b45309"
                 strokeDasharray="4 3"
                 strokeWidth={1.5}
               />
               <text
-                x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, milestoneX))}
-                y={PAD.top - 6}
-                textAnchor={milestoneX > W - 110 ? 'end' : 'start'}
+                x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, x))}
+                y={labelY}
+                textAnchor={x > W - 110 ? 'end' : 'start'}
                 fontSize="10"
                 fontWeight="700"
                 fill="#b45309"
               >
-                {primaryMilestone.label}
+                {milestone.label}
               </text>
             </g>
-          )}
+          ))}
 
-          {/* Lines */}
-          {garminPath && (
-            <path
-              d={garminPath}
-              fill="none"
-              stroke={gMeta.color}
-              strokeWidth={2.25}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          )}
-          {moodPath && (
-            <path
-              d={moodPath}
-              fill="none"
-              stroke={mMeta.color}
-              strokeWidth={2.25}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          )}
-
-          {/* Points when sparse */}
-          {series.length <= 35 &&
-            series.map((p, i) => {
-              const x = xFor(i);
-              const gv = p[garminMetric];
-              const mv = p[moodMetric];
-              return (
-                <g key={p.key}>
-                  {typeof gv === 'number' && (
-                    <circle cx={x} cy={yGarmin(gv)} r={activeIdx1 === i ? 4.5 : 2.5} fill={gMeta.color} />
-                  )}
-                  {typeof mv === 'number' && (
-                    <circle cx={x} cy={yMood(mv)} r={activeIdx1 === i ? 4.5 : 2.5} fill={mMeta.color} />
-                  )}
-                </g>
-              );
-            })}
+          {/* Clipped Lines & Points */}
+          <g clipPath={`url(#${clipId1})`}>
+            {garminPath && (
+              <path
+                d={garminPath}
+                fill="none"
+                stroke={gMeta.color}
+                strokeWidth={2.25}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            )}
+            {moodPath && (
+              <path
+                d={moodPath}
+                fill="none"
+                stroke={mMeta.color}
+                strokeWidth={2.25}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            )}
+            {series.length <= 35 &&
+              series.map((p, i) => {
+                const x = xFor(i);
+                const gv = p[garminMetric];
+                const mv = p[moodMetric];
+                return (
+                  <g key={p.key}>
+                    {typeof gv === 'number' && (
+                      <circle cx={x} cy={yGarmin(gv)} r={activeIdx1 === i ? 4.5 : 2.5} fill={gMeta.color} />
+                    )}
+                    {typeof mv === 'number' && (
+                      <circle cx={x} cy={yMood(mv)} r={activeIdx1 === i ? 4.5 : 2.5} fill={mMeta.color} />
+                    )}
+                  </g>
+                );
+              })}
+          </g>
 
           {/* X-axis labels */}
           {labelIndices.map((idx) => (
@@ -635,6 +719,12 @@ export function HealthCharts({
           aria-label="Súlu- og línurit yfir skref og þyngd"
           onMouseLeave={() => setActiveIdx2(null)}
         >
+          <defs>
+            <clipPath id={clipId2}>
+              <rect x={PAD.left} y={PAD.top - 4} width={plotW} height={plotH + 8} />
+            </clipPath>
+          </defs>
+
           {[0, 0.5, 1].map((t) => {
             const y = PAD.top + plotH * (1 - t);
             return (
@@ -672,73 +762,74 @@ export function HealthCharts({
             );
           })}
 
-          {/* Step bars */}
-          {series.map((p, i) => {
-            if (typeof p.steps !== 'number') return null;
-            const barH = Math.max(1, (p.steps / stepMax) * plotH);
-            const x = xFor(i) - barWidth / 2;
-            const y = PAD.top + plotH - barH;
-            return (
-              <rect
-                key={`step-${p.key}`}
-                x={x}
-                y={y}
-                width={barWidth}
-                height={barH}
-                rx={2}
-                fill="var(--accent)"
-                opacity={activeIdx2 === i ? 0.95 : 0.45}
-              />
-            );
-          })}
-
-          {/* Milestone line */}
-          {milestoneX !== null && primaryMilestone && (
-            <g>
+          {/* Milestone lines */}
+          {visibleMilestones.map(({ milestone, x, labelY }) => (
+            <g key={`m2-${milestone.dateKey}-${milestone.label}`}>
               <line
-                x1={milestoneX}
+                x1={x}
                 y1={PAD.top}
-                x2={milestoneX}
+                x2={x}
                 y2={PAD.top + plotH}
                 stroke="#b45309"
                 strokeDasharray="4 3"
                 strokeWidth={1.5}
               />
               <text
-                x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, milestoneX))}
-                y={PAD.top - 6}
-                textAnchor={milestoneX > W - 110 ? 'end' : 'start'}
+                x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, x))}
+                y={labelY}
+                textAnchor={x > W - 110 ? 'end' : 'start'}
                 fontSize="10"
                 fontWeight="700"
                 fill="#b45309"
               >
-                {primaryMilestone.label}
+                {milestone.label}
               </text>
             </g>
-          )}
+          ))}
 
-          {/* Weight line */}
-          {weightPath && (
-            <path
-              d={weightPath}
-              fill="none"
-              stroke="#d97706"
-              strokeWidth={2.25}
-              strokeLinejoin="round"
-              strokeLinecap="round"
-            />
-          )}
-          {series.map((p, i) =>
-            typeof p.weightKg === 'number' && series.length <= 45 ? (
-              <circle
-                key={`wt-${p.key}`}
-                cx={xFor(i)}
-                cy={yWeight(p.weightKg)}
-                r={activeIdx2 === i ? 4.5 : 2.5}
-                fill="#d97706"
+          {/* Clipped bars and weight line */}
+          <g clipPath={`url(#${clipId2})`}>
+            {series.map((p, i) => {
+              if (typeof p.steps !== 'number') return null;
+              const barH = Math.max(1, (p.steps / stepMax) * plotH);
+              const x = xFor(i) - barWidth / 2;
+              const y = PAD.top + plotH - barH;
+              return (
+                <rect
+                  key={`step-${p.key}`}
+                  x={x}
+                  y={y}
+                  width={barWidth}
+                  height={barH}
+                  rx={2}
+                  fill="var(--accent)"
+                  opacity={activeIdx2 === i ? 0.95 : 0.45}
+                />
+              );
+            })}
+
+            {weightPath && (
+              <path
+                d={weightPath}
+                fill="none"
+                stroke="#d97706"
+                strokeWidth={2.25}
+                strokeLinejoin="round"
+                strokeLinecap="round"
               />
-            ) : null,
-          )}
+            )}
+            {series.map((p, i) =>
+              typeof p.weightKg === 'number' && series.length <= 45 ? (
+                <circle
+                  key={`wt-${p.key}`}
+                  cx={xFor(i)}
+                  cy={yWeight(p.weightKg)}
+                  r={activeIdx2 === i ? 4.5 : 2.5}
+                  fill="#d97706"
+                />
+              ) : null,
+            )}
+          </g>
 
           {labelIndices.map((idx) => (
             <text

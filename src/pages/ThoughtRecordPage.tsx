@@ -27,7 +27,13 @@ import {
   resolveEmotionDisplay,
 } from '../data/emotionWheel';
 import { GUIDING_PROMPTS } from '../data/prompts';
-import { db, ensureSettings, useAppSettings } from '../db/db';
+import {
+  clearDeletionTombstone,
+  db,
+  ensureSettings,
+  recordDeletion,
+  useAppSettings,
+} from '../db/db';
 import { scheduleAutoSync } from '../db/githubSync';
 import type { TagGroupMap, ThoughtRecord } from '../db/schema';
 import {
@@ -153,14 +159,17 @@ export function ThoughtRecordPage({
     if (deletedRef.current) return;
     if (isRecordCompletelyEmpty(candidate)) {
       if (persistedRef.current) {
-        await db.thoughtRecords.delete(candidate.id);
+        await recordDeletion('thoughtRecords', candidate.id, db);
         persistedRef.current = false;
         scheduleAutoSync(db);
       }
       return;
     }
     setSaveState('saving');
-    await db.thoughtRecords.put(candidate);
+    await db.transaction('rw', db.thoughtRecords, db.tombstones, async () => {
+      await db.thoughtRecords.put(candidate);
+      await clearDeletionTombstone('thoughtRecords', candidate.id, db);
+    });
     persistedRef.current = true;
     setSaveState('saved');
     scheduleAutoSync(db);
@@ -188,13 +197,26 @@ export function ThoughtRecordPage({
 
   useEffect(() => {
     return () => {
+      const hadPending = debounceRef.current !== null;
       if (debounceRef.current !== null) {
         window.clearTimeout(debounceRef.current);
         debounceRef.current = null;
       }
+      if (!hadPending || deletedRef.current) return;
       const latest = latestRef.current;
-      if (!deletedRef.current && !isRecordCompletelyEmpty(latest)) {
-        void db.thoughtRecords.put(latest);
+      if (isRecordCompletelyEmpty(latest)) {
+        if (persistedRef.current) {
+          void recordDeletion('thoughtRecords', latest.id, db).then(() =>
+            scheduleAutoSync(db),
+          );
+        }
+      } else {
+        void db
+          .transaction('rw', db.thoughtRecords, db.tombstones, async () => {
+            await db.thoughtRecords.put(latest);
+            await clearDeletionTombstone('thoughtRecords', latest.id, db);
+          })
+          .then(() => scheduleAutoSync(db));
       }
     };
   }, []);
@@ -322,20 +344,35 @@ export function ThoughtRecordPage({
     if (!trimmed) return;
     const currentSettings = await ensureSettings();
     const gCustom = currentSettings.groupedCustomTags ?? createEmptyTagGroups();
-    if (!gCustom[groupId].some((t) => t.toLowerCase() === trimmed.toLowerCase())) {
-      await db.settings.put({
-        ...currentSettings,
-        customTags: currentSettings.customTags.some(
+    const gHidden = currentSettings.groupedHiddenTags ?? createEmptyTagGroups();
+    const nowIso = new Date().toISOString();
+    await db.settings.put({
+      ...currentSettings,
+      updatedAt: nowIso,
+      hiddenDefaultTags: currentSettings.hiddenDefaultTags.filter(
+        (h) => h.toLowerCase() !== trimmed.toLowerCase(),
+      ),
+      groupedHiddenTags: {
+        ...gHidden,
+        [groupId]: gHidden[groupId].filter(
+          (h) => h.toLowerCase() !== trimmed.toLowerCase(),
+        ),
+      },
+      customTags: currentSettings.customTags.some(
+        (t) => t.toLowerCase() === trimmed.toLowerCase(),
+      )
+        ? currentSettings.customTags
+        : [...currentSettings.customTags, trimmed],
+      groupedCustomTags: {
+        ...gCustom,
+        [groupId]: gCustom[groupId].some(
           (t) => t.toLowerCase() === trimmed.toLowerCase(),
         )
-          ? currentSettings.customTags
-          : [...currentSettings.customTags, trimmed],
-        groupedCustomTags: {
-          ...gCustom,
-          [groupId]: [...gCustom[groupId], trimmed],
-        },
-      });
-    }
+          ? gCustom[groupId]
+          : [...gCustom[groupId], trimmed],
+      },
+    });
+    scheduleAutoSync(db);
     if (!currentTagGroups[groupId].includes(trimmed)) {
       toggleGroupedTag(groupId, trimmed);
     }
@@ -347,23 +384,35 @@ export function ThoughtRecordPage({
     const gCustom = currentSettings.groupedCustomTags ?? createEmptyTagGroups();
     const gHidden = currentSettings.groupedHiddenTags ?? createEmptyTagGroups();
     const isDefault = TAG_GROUPS.find((g) => g.id === groupId)?.items.includes(tag);
+    const nextGroupedHidden = isDefault
+      ? {
+          ...gHidden,
+          [groupId]: gHidden[groupId].includes(tag)
+            ? gHidden[groupId]
+            : [...gHidden[groupId], tag],
+        }
+      : gHidden;
+    const groupsWithTag = TAG_GROUPS.filter((g) => g.items.includes(tag));
+    const hiddenInAllGroups =
+      Boolean(isDefault) &&
+      groupsWithTag.every((g) => nextGroupedHidden[g.id].includes(tag));
 
     await db.settings.put({
       ...currentSettings,
+      updatedAt: new Date().toISOString(),
       customTags: currentSettings.customTags.filter((t) => t !== tag),
       groupedCustomTags: {
         ...gCustom,
         [groupId]: gCustom[groupId].filter((t) => t !== tag),
       },
-      groupedHiddenTags: isDefault
-        ? {
-            ...gHidden,
-            [groupId]: gHidden[groupId].includes(tag)
-              ? gHidden[groupId]
-              : [...gHidden[groupId], tag],
-          }
-        : gHidden,
+      hiddenDefaultTags: hiddenInAllGroups
+        ? currentSettings.hiddenDefaultTags.includes(tag)
+          ? currentSettings.hiddenDefaultTags
+          : [...currentSettings.hiddenDefaultTags, tag]
+        : currentSettings.hiddenDefaultTags,
+      groupedHiddenTags: nextGroupedHidden,
     });
+    scheduleAutoSync(db);
   };
 
   // Column 2 emotion handlers (1-10)
@@ -447,7 +496,7 @@ export function ThoughtRecordPage({
 
   const handleDelete = async () => {
     deletedRef.current = true;
-    await db.thoughtRecords.delete(record.id);
+    await recordDeletion('thoughtRecords', record.id, db);
     scheduleAutoSync(db);
     onBack();
   };
@@ -755,14 +804,29 @@ export function ThoughtRecordPage({
               </div>
 
               {TAG_GROUPS.map((group) => {
-                const hidden = new Set(
-                  settings.groupedHiddenTags?.[group.id] ?? [],
-                );
+                const hidden = new Set([
+                  ...(settings.groupedHiddenTags?.[group.id] ?? []),
+                  ...settings.hiddenDefaultTags,
+                ]);
                 const custom = settings.groupedCustomTags?.[group.id] ?? [];
+                const groupedCustomAll = new Set(
+                  settings.groupedCustomTags
+                    ? [
+                        ...settings.groupedCustomTags.tema,
+                        ...settings.groupedCustomTags.folk,
+                        ...settings.groupedCustomTags.stadur,
+                      ]
+                    : [],
+                );
+                const legacyUngrouped =
+                  group.id === 'tema'
+                    ? settings.customTags.filter((t) => !groupedCustomAll.has(t))
+                    : [];
                 const allTags = Array.from(
                   new Set([
                     ...group.items.filter((t) => !hidden.has(t)),
                     ...custom,
+                    ...legacyUngrouped,
                     ...currentTagGroups[group.id],
                   ]),
                 );
@@ -1083,7 +1147,11 @@ export function ThoughtRecordPage({
                             min={0}
                             max={100}
                             step={5}
+                            aria-label={`Trú fyrir hugsun ${gIdx + 1}`}
                             value={group.beliefBefore}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onTouchMove={(e) => e.stopPropagation()}
                             onChange={(e) => {
                               const val = Number(e.target.value);
                               updateRecord((prev) => ({
@@ -1110,7 +1178,23 @@ export function ThoughtRecordPage({
                             min={0}
                             max={100}
                             step={5}
+                            aria-label={`Trú eftir hugsun ${gIdx + 1}`}
                             value={group.beliefAfter ?? group.beliefBefore}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              if (typeof group.beliefAfter !== 'number') {
+                                updateRecord((prev) => ({
+                                  ...prev,
+                                  thoughtGroups: prev.thoughtGroups.map((g) =>
+                                    g.id === group.id && typeof g.beliefAfter !== 'number'
+                                      ? { ...g, beliefAfter: g.beliefBefore }
+                                      : g,
+                                  ),
+                                }));
+                              }
+                            }}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onTouchMove={(e) => e.stopPropagation()}
                             onChange={(e) => {
                               const val = Number(e.target.value);
                               updateRecord((prev) => ({
@@ -1272,7 +1356,16 @@ export function ThoughtRecordPage({
                             min={1}
                             max={10}
                             step={1}
+                            aria-label={`Styrkur eftir fyrir ${d.label}`}
                             value={after}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              if (typeof em.intensityAfter !== 'number') {
+                                handleChangeEmotionAfter(em.id, before);
+                              }
+                            }}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onTouchMove={(e) => e.stopPropagation()}
                             onChange={(e) =>
                               handleChangeEmotionAfter(em.id, Number(e.target.value))
                             }

@@ -23,7 +23,6 @@ export interface CoreEmotion {
   label: string;
   wheelFill: string;
   ringColor: string;
-  darkFill: string;
   middle: MiddleEmotion[];
 }
 
@@ -36,7 +35,6 @@ export interface EmotionNode {
   pathLabels: string[];
   wheelFill: string;
   ringColor: string;
-  darkFill: string;
 }
 
 function makeMiddle(
@@ -66,7 +64,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Ótti',
     wheelFill: '#FBE0A8',
     ringColor: '#E59A2E',
-    darkFill: '#6B4C1D',
     middle: [
       makeMiddle('otti', 'hraedsla', 'Hræðsla', [
         ['skelfing', 'Skelfing'],
@@ -91,7 +88,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Reiði',
     wheelFill: '#FAC8DE',
     ringColor: '#DC5B94',
-    darkFill: '#6E2B4A',
     middle: [
       makeMiddle('reidi', 'vonbrigdi', 'Vonbrigði', [
         ['sar', 'Sár'],
@@ -125,7 +121,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Viðbjóður',
     wheelFill: '#CFCFCF',
     ringColor: '#80858E',
-    darkFill: '#4A4E55',
     middle: [
       makeMiddle('vidbjodur', 'andud', 'Andúð', [
         ['andstyggd', 'Andstyggð'],
@@ -148,7 +143,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Depurð',
     wheelFill: '#5AB7E6',
     ringColor: '#2491CC',
-    darkFill: '#1B5678',
     middle: [
       makeMiddle('depurd', 'leidi', 'Leiði', [
         ['ahugaleysi', 'Áhugaleysi'],
@@ -180,7 +174,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Hamingja',
     wheelFill: '#FCF5B0',
     ringColor: '#D6B129',
-    darkFill: '#695817',
     middle: [
       makeMiddle('hamingja', 'bjartsyni', 'Bjartsýni', [
         ['von', 'Von'],
@@ -225,7 +218,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Undrun',
     wheelFill: '#DCD8F7',
     ringColor: '#8173CE',
-    darkFill: '#453D78',
     middle: [
       makeMiddle('undrun', 'spenna', 'Spenna', [
         ['kappsemi', 'Kappsemi'],
@@ -250,7 +242,6 @@ export const CORE_EMOTIONS: CoreEmotion[] = [
     label: 'Skömm',
     wheelFill: '#C9F2BE',
     ringColor: '#56AB4B',
-    darkFill: '#2E5E28',
     middle: [
       makeMiddle('skomm', 'nidurlaeging', 'Niðurlæging', [
         ['feimni', 'Feimni'],
@@ -282,7 +273,6 @@ export const ALL_EMOTION_NODES: EmotionNode[] = (() => {
       pathLabels: [core.label],
       wheelFill: core.wheelFill,
       ringColor: core.ringColor,
-      darkFill: core.darkFill,
     });
     for (const mid of core.middle) {
       nodes.push({
@@ -294,7 +284,6 @@ export const ALL_EMOTION_NODES: EmotionNode[] = (() => {
         pathLabels: [core.label, mid.label],
         wheelFill: core.wheelFill,
         ringColor: core.ringColor,
-        darkFill: core.darkFill,
       });
       for (const out of mid.outer) {
         nodes.push({
@@ -306,7 +295,6 @@ export const ALL_EMOTION_NODES: EmotionNode[] = (() => {
           pathLabels: [core.label, mid.label, out.label],
           wheelFill: core.wheelFill,
           ringColor: core.ringColor,
-          darkFill: core.darkFill,
         });
       }
     }
@@ -320,10 +308,6 @@ const CORE_MAP = new Map<CoreEmotionId, CoreEmotion>(
 const NODE_MAP = new Map<string, EmotionNode>(
   ALL_EMOTION_NODES.map((n) => [n.id, n]),
 );
-
-export function getCoreEmotion(coreId: CoreEmotionId): CoreEmotion | undefined {
-  return CORE_MAP.get(coreId);
-}
 
 export function getEmotionById(id: string): EmotionNode | undefined {
   return NODE_MAP.get(id);
@@ -364,14 +348,12 @@ export interface MoodMeterWord {
   quadrantId: MoodQuadrantId;
   color: string;
   wheelFill: string;
-  darkFill: string;
 }
 
 export interface MoodMeterQuadrant {
   id: MoodQuadrantId;
   color: string;
   wheelFill: string;
-  darkFill: string;
   title: string;
   sub: string;
   words: MoodMeterWord[];
@@ -387,7 +369,6 @@ const RAW_MOOD_QUADRANTS: Array<{
   id: MoodQuadrantId;
   color: string;
   wheelFill: string;
-  darkFill: string;
   title: string;
   sub: string;
   words: string[];
@@ -396,7 +377,6 @@ const RAW_MOOD_QUADRANTS: Array<{
     id: 'rautt',
     color: '#e8645f',
     wheelFill: '#FAD1CF',
-    darkFill: '#6B2A27',
     title: 'Mikil orka',
     sub: 'óþægilegt',
     words: [
@@ -411,7 +391,6 @@ const RAW_MOOD_QUADRANTS: Array<{
     id: 'gult',
     color: '#f4c542',
     wheelFill: '#FDF0BF',
-    darkFill: '#695317',
     title: 'Mikil orka',
     sub: 'þægilegt',
     words: [
@@ -426,7 +405,6 @@ const RAW_MOOD_QUADRANTS: Array<{
     id: 'blatt',
     color: '#5bb8ea',
     wheelFill: '#CBEAFA',
-    darkFill: '#1B4F6B',
     title: 'Lítil orka',
     sub: 'óþægilegt',
     words: [
@@ -441,7 +419,6 @@ const RAW_MOOD_QUADRANTS: Array<{
     id: 'graent',
     color: '#7cc470',
     wheelFill: '#D5F0D0',
-    darkFill: '#2C5926',
     title: 'Lítil orka',
     sub: 'þægilegt',
     words: [
@@ -459,7 +436,6 @@ export const MOOD_METER_QUADRANTS: MoodMeterQuadrant[] = RAW_MOOD_QUADRANTS.map(
     id: q.id,
     color: q.color,
     wheelFill: q.wheelFill,
-    darkFill: q.darkFill,
     title: q.title,
     sub: q.sub,
     words: q.words.map((label) => ({
@@ -468,7 +444,6 @@ export const MOOD_METER_QUADRANTS: MoodMeterQuadrant[] = RAW_MOOD_QUADRANTS.map(
       quadrantId: q.id,
       color: q.color,
       wheelFill: q.wheelFill,
-      darkFill: q.darkFill,
     })),
   }),
 );
@@ -490,7 +465,6 @@ export interface ResolvedEmotionDisplay {
   label: string;
   ringColor: string;
   wheelFill: string;
-  darkFill: string;
   /** Group key for day rings / summaries (coreId, quadrant id, or 'custom'). */
   groupKey: string;
   groupLabel: string;
@@ -519,7 +493,6 @@ export function resolveEmotionDisplay(emotionId: string): ResolvedEmotionDisplay
       label: wheelNode.label,
       ringColor: wheelNode.ringColor,
       wheelFill: wheelNode.wheelFill,
-      darkFill: wheelNode.darkFill,
       groupKey: wheelNode.coreId,
       groupLabel: core?.label ?? wheelNode.label,
       pathLabels: wheelNode.pathLabels,
@@ -535,7 +508,6 @@ export function resolveEmotionDisplay(emotionId: string): ResolvedEmotionDisplay
       label: quadWord.label,
       ringColor: quadWord.color,
       wheelFill: quadWord.wheelFill,
-      darkFill: quadWord.darkFill,
       groupKey: `quad.${quadWord.quadrantId}`,
       groupLabel: quad ? `${quad.title} · ${quad.sub}` : quadWord.quadrantId,
       pathLabels: quad ? [quad.title, quad.sub, quadWord.label] : [quadWord.label],
@@ -550,7 +522,6 @@ export function resolveEmotionDisplay(emotionId: string): ResolvedEmotionDisplay
       label,
       ringColor: FREE_EMOTION_COLOR,
       wheelFill: FREE_EMOTION_FILL,
-      darkFill: '#3b4249',
       groupKey: 'custom',
       groupLabel: 'Eigið orð',
       pathLabels: ['Eigið orð', label],
@@ -563,7 +534,6 @@ export function resolveEmotionDisplay(emotionId: string): ResolvedEmotionDisplay
     label: emotionId,
     ringColor: FREE_EMOTION_COLOR,
     wheelFill: FREE_EMOTION_FILL,
-    darkFill: '#3b4249',
     groupKey: 'custom',
     groupLabel: 'Tilfinning',
     pathLabels: [emotionId],

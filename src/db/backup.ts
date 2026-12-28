@@ -1,4 +1,4 @@
-import { createDefaultSettings, db, type HampaDB } from './db';
+import { createDefaultSettings, db, makeTombstoneId, type HampaDB } from './db';
 import { normalizeIntensityTo10 } from '../data/emotionWheel';
 import {
   convertLegacyBackup,
@@ -6,6 +6,8 @@ import {
 } from './legacyImport';
 import type {
   AppSettings,
+  DeletionEntityKind,
+  DeletionTombstone,
   DiaryEntry,
   HampaBackupV1,
   QuickMoodEntry,
@@ -25,16 +27,23 @@ export type ParseBackupResult =
   | { ok: true; backup: HampaBackupV1; summary: BackupSummary }
   | { ok: false; error: string };
 
+function scaleV1IntensityTo10(value: number): number {
+  if (!Number.isFinite(value)) return 5;
+  return Math.max(1, Math.min(10, Math.round(value / 10)));
+}
+
 export function normalizeThoughtRecordIntensities(
   record: ThoughtRecord,
+  fromV1 = false,
 ): ThoughtRecord {
+  const scale = fromV1 ? scaleV1IntensityTo10 : normalizeIntensityTo10;
   return {
     ...record,
     emotions: record.emotions.map((em) => ({
       ...em,
-      intensityBefore: normalizeIntensityTo10(em.intensityBefore),
+      intensityBefore: scale(em.intensityBefore),
       ...(typeof em.intensityAfter === 'number'
-        ? { intensityAfter: normalizeIntensityTo10(em.intensityAfter) }
+        ? { intensityAfter: scale(em.intensityAfter) }
         : {}),
     })),
   };
@@ -42,23 +51,28 @@ export function normalizeThoughtRecordIntensities(
 
 export function normalizeQuickMoodIntensities(
   mood: QuickMoodEntry,
+  fromV1 = false,
 ): QuickMoodEntry {
+  const scale = fromV1 ? scaleV1IntensityTo10 : normalizeIntensityTo10;
   return {
     ...mood,
+    note: typeof mood.note === 'string' ? mood.note : '',
+    updatedAt: typeof mood.updatedAt === 'string' ? mood.updatedAt : mood.createdAt,
     emotions: mood.emotions.map((em) => ({
       ...em,
-      intensity: normalizeIntensityTo10(em.intensity),
+      intensity: scale(em.intensity),
     })),
   };
 }
 
 export async function exportBackup(database: HampaDB = db): Promise<HampaBackupV1> {
-  const [thoughtRecords, quickMoods, diaryEntries, maybeSettings] =
+  const [thoughtRecords, quickMoods, diaryEntries, maybeSettings, tombstones] =
     await Promise.all([
       database.thoughtRecords.toArray(),
       database.quickMoods.toArray(),
       database.diaryEntries.toArray(),
       database.settings.get('main'),
+      database.tombstones.toArray(),
     ]);
 
   const rawSettings = maybeSettings ?? createDefaultSettings();
@@ -70,10 +84,11 @@ export async function exportBackup(database: HampaDB = db): Promise<HampaBackupV
     schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     data: {
-      thoughtRecords: thoughtRecords.map(normalizeThoughtRecordIntensities),
-      quickMoods: quickMoods.map(normalizeQuickMoodIntensities),
+      thoughtRecords: thoughtRecords.map((r) => normalizeThoughtRecordIntensities(r)),
+      quickMoods: quickMoods.map((m) => normalizeQuickMoodIntensities(m)),
       diaryEntries,
       settings: exportableSettings,
+      ...(tombstones.length > 0 ? { tombstones } : {}),
     },
   };
 }
@@ -130,6 +145,24 @@ function isValidDiaryEntry(item: unknown): item is DiaryEntry {
   );
 }
 
+function isValidDeletionKind(value: unknown): value is DeletionEntityKind {
+  return (
+    value === 'thoughtRecords' ||
+    value === 'quickMoods' ||
+    value === 'diaryEntries'
+  );
+}
+
+function isValidTombstone(item: unknown): item is DeletionTombstone {
+  return (
+    isObjectRecord(item) &&
+    typeof item.id === 'string' &&
+    isValidDeletionKind(item.kind) &&
+    typeof item.entityId === 'string' &&
+    typeof item.deletedAt === 'string'
+  );
+}
+
 function normalizeTagGroupMap(raw: unknown): TagGroupMap | undefined {
   if (!isObjectRecord(raw)) return undefined;
   const pick = (v: unknown) =>
@@ -174,6 +207,7 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
     };
   }
 
+  const fromV1 = parsed.schemaVersion === 1;
   const data = parsed.data;
   if (!isObjectRecord(data)) {
     return { ok: false, error: 'Gagnahluti vantar í afritsskrána.' };
@@ -206,6 +240,9 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
   const groupedHiddenTags = normalizeTagGroupMap(rawSettings.groupedHiddenTags);
   const normalizedSettings: AppSettings = {
     id: 'main',
+    ...(typeof rawSettings.updatedAt === 'string'
+      ? { updatedAt: rawSettings.updatedAt }
+      : {}),
     theme:
       rawSettings.theme === 'light' ||
       rawSettings.theme === 'dark' ||
@@ -233,8 +270,15 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
       : defaults.eveningHabits,
   };
 
-  const thoughtRecords = data.thoughtRecords.map(normalizeThoughtRecordIntensities);
-  const quickMoods = data.quickMoods.map(normalizeQuickMoodIntensities);
+  const thoughtRecords = data.thoughtRecords.map((r) =>
+    normalizeThoughtRecordIntensities(r, fromV1),
+  );
+  const quickMoods = data.quickMoods.map((m) =>
+    normalizeQuickMoodIntensities(m, fromV1),
+  );
+  const tombstones = Array.isArray(data.tombstones)
+    ? data.tombstones.filter(isValidTombstone)
+    : undefined;
 
   const backup: HampaBackupV1 = {
     app: 'HAMpa',
@@ -248,6 +292,7 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
       quickMoods,
       diaryEntries: data.diaryEntries,
       settings: normalizedSettings,
+      ...(tombstones && tombstones.length > 0 ? { tombstones } : {}),
     },
   };
 
@@ -304,6 +349,41 @@ export function mergeSettings(
   local: AppSettings,
   incoming: AppSettings,
 ): AppSettings {
+  if (
+    (local.updatedAt || incoming.updatedAt) &&
+    local.updatedAt !== incoming.updatedAt
+  ) {
+    const incomingWins = (incoming.updatedAt ?? '') > (local.updatedAt ?? '');
+    const winner = incomingWins ? incoming : local;
+    return {
+      id: 'main',
+      updatedAt: winner.updatedAt,
+      theme: local.theme,
+      customTags: [...winner.customTags],
+      hiddenDefaultTags: [...winner.hiddenDefaultTags],
+      ...(winner.groupedCustomTags
+        ? {
+            groupedCustomTags: {
+              tema: [...winner.groupedCustomTags.tema],
+              folk: [...winner.groupedCustomTags.folk],
+              stadur: [...winner.groupedCustomTags.stadur],
+            },
+          }
+        : {}),
+      ...(winner.groupedHiddenTags
+        ? {
+            groupedHiddenTags: {
+              tema: [...winner.groupedHiddenTags.tema],
+              folk: [...winner.groupedHiddenTags.folk],
+              stadur: [...winner.groupedHiddenTags.stadur],
+            },
+          }
+        : {}),
+      eveningHabits: winner.eveningHabits.map((h) => ({ ...h })),
+      ...(local.github ? { github: local.github } : {}),
+    };
+  }
+
   const customTagsSet = new Set([...local.customTags, ...incoming.customTags]);
   const hiddenSet = new Set([
     ...local.hiddenDefaultTags,
@@ -325,6 +405,7 @@ export function mergeSettings(
   );
   return {
     id: 'main',
+    ...(local.updatedAt ? { updatedAt: local.updatedAt } : {}),
     theme: local.theme,
     customTags: Array.from(customTagsSet),
     hiddenDefaultTags: Array.from(hiddenSet),
@@ -340,12 +421,13 @@ export async function restoreBackup(
   backup: HampaBackupV1,
   mode: 'merge' | 'replace',
 ): Promise<void> {
-  const normalizedThoughts = backup.data.thoughtRecords.map(
-    normalizeThoughtRecordIntensities,
+  const normalizedThoughts = backup.data.thoughtRecords.map((r) =>
+    normalizeThoughtRecordIntensities(r),
   );
-  const normalizedMoods = backup.data.quickMoods.map(
-    normalizeQuickMoodIntensities,
+  const normalizedMoods = backup.data.quickMoods.map((m) =>
+    normalizeQuickMoodIntensities(m),
   );
+  const incomingTombstones = backup.data.tombstones ?? [];
 
   await database.transaction(
     'rw',
@@ -353,6 +435,7 @@ export async function restoreBackup(
     database.quickMoods,
     database.diaryEntries,
     database.settings,
+    database.tombstones,
     async () => {
       if (mode === 'replace') {
         const currentSettings = await database.settings.get('main');
@@ -361,6 +444,7 @@ export async function restoreBackup(
           database.quickMoods.clear(),
           database.diaryEntries.clear(),
           database.settings.clear(),
+          database.tombstones.clear(),
         ]);
         if (normalizedThoughts.length > 0) {
           await database.thoughtRecords.bulkPut(normalizedThoughts);
@@ -371,6 +455,9 @@ export async function restoreBackup(
         if (backup.data.diaryEntries.length > 0) {
           await database.diaryEntries.bulkPut(backup.data.diaryEntries);
         }
+        if (incomingTombstones.length > 0) {
+          await database.tombstones.bulkPut(incomingTombstones);
+        }
         await database.settings.put({
           ...backup.data.settings,
           id: 'main',
@@ -380,13 +467,27 @@ export async function restoreBackup(
       }
 
       // Merge mode
-      const [existingThoughts, existingMoods, existingDiary, existingSettings] =
-        await Promise.all([
-          database.thoughtRecords.toArray(),
-          database.quickMoods.toArray(),
-          database.diaryEntries.toArray(),
-          database.settings.get('main'),
-        ]);
+      const [
+        existingThoughts,
+        existingMoods,
+        existingDiary,
+        existingSettings,
+        existingTombstones,
+      ] = await Promise.all([
+        database.thoughtRecords.toArray(),
+        database.quickMoods.toArray(),
+        database.diaryEntries.toArray(),
+        database.settings.get('main'),
+        database.tombstones.toArray(),
+      ]);
+
+      const tombstoneMap = new Map<string, DeletionTombstone>();
+      for (const t of [...existingTombstones, ...incomingTombstones]) {
+        const prev = tombstoneMap.get(t.id);
+        if (!prev || t.deletedAt > prev.deletedAt) {
+          tombstoneMap.set(t.id, t);
+        }
+      }
 
       const thoughtMap = new Map(existingThoughts.map((r) => [r.id, r]));
       for (const incoming of normalizedThoughts) {
@@ -395,12 +496,36 @@ export async function restoreBackup(
           thoughtMap.set(incoming.id, incoming);
         }
       }
+      const deletedThoughtIds: string[] = [];
+      for (const [id, record] of Array.from(thoughtMap.entries())) {
+        const tKey = makeTombstoneId('thoughtRecords', id);
+        const tomb = tombstoneMap.get(tKey);
+        if (!tomb) continue;
+        if (tomb.deletedAt >= record.updatedAt) {
+          thoughtMap.delete(id);
+          deletedThoughtIds.push(id);
+        } else {
+          tombstoneMap.delete(tKey);
+        }
+      }
 
       const moodMap = new Map(existingMoods.map((m) => [m.id, m]));
       for (const incoming of normalizedMoods) {
         const local = moodMap.get(incoming.id);
         if (!local || incoming.updatedAt > local.updatedAt) {
           moodMap.set(incoming.id, incoming);
+        }
+      }
+      const deletedMoodIds: string[] = [];
+      for (const [id, mood] of Array.from(moodMap.entries())) {
+        const tKey = makeTombstoneId('quickMoods', id);
+        const tomb = tombstoneMap.get(tKey);
+        if (!tomb) continue;
+        if (tomb.deletedAt >= mood.updatedAt) {
+          moodMap.delete(id);
+          deletedMoodIds.push(id);
+        } else {
+          tombstoneMap.delete(tKey);
         }
       }
 
@@ -412,10 +537,36 @@ export async function restoreBackup(
           local ? mergeDiaryEntry(local, incoming) : incoming,
         );
       }
+      const deletedDiaryIds: string[] = [];
+      for (const [dateKey, entry] of Array.from(diaryMap.entries())) {
+        const tKey = makeTombstoneId('diaryEntries', dateKey);
+        const tomb = tombstoneMap.get(tKey);
+        if (!tomb) continue;
+        if (tomb.deletedAt >= entry.updatedAt) {
+          diaryMap.delete(dateKey);
+          deletedDiaryIds.push(dateKey);
+        } else {
+          tombstoneMap.delete(tKey);
+        }
+      }
 
       const mergedSettings = existingSettings
         ? mergeSettings(existingSettings, backup.data.settings)
         : { ...backup.data.settings, id: 'main' as const };
+
+      if (deletedThoughtIds.length > 0) {
+        await database.thoughtRecords.bulkDelete(deletedThoughtIds);
+      }
+      if (deletedMoodIds.length > 0) {
+        await database.quickMoods.bulkDelete(deletedMoodIds);
+      }
+      if (deletedDiaryIds.length > 0) {
+        await database.diaryEntries.bulkDelete(deletedDiaryIds);
+      }
+      await database.tombstones.clear();
+      if (tombstoneMap.size > 0) {
+        await database.tombstones.bulkPut(Array.from(tombstoneMap.values()));
+      }
 
       if (thoughtMap.size > 0) {
         await database.thoughtRecords.bulkPut(Array.from(thoughtMap.values()));

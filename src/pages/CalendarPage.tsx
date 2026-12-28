@@ -8,18 +8,19 @@ import {
   Smile,
   Zap,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { DayEmotionRing } from '../components/ui/DayEmotionRing';
+import {
+  EmotionPills,
+  getLatestWeightForDay,
+  ThoughtStatusBadge,
+} from '../components/ui/EntryBadges';
 import {
   ENERGY_SCALES,
   INTEREST_SCALES,
   LEVEL_LABELS,
   MOOD_SCALES,
 } from '../data/defaults';
-import {
-  normalizeIntensityTo10,
-  resolveEmotionDisplay,
-} from '../data/emotionWheel';
 import { db, useHealthCache } from '../db/db';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import { computeDayEmotionBlend } from '../domain/calendar';
@@ -36,7 +37,15 @@ import {
   toDateKey,
 } from '../domain/dates';
 
+export interface CalendarViewState {
+  viewMode: 'week' | 'month';
+  selectedDateKey: string;
+  anchorDateKey: string;
+}
+
 interface CalendarPageProps {
+  viewState: CalendarViewState;
+  onChangeViewState: (next: CalendarViewState) => void;
   onOpenThoughtRecordDetail: (id: string) => void;
   onOpenQuickMood: (id: string) => void;
   onOpenDiary: (dateKey: string) => void;
@@ -44,15 +53,21 @@ interface CalendarPageProps {
 }
 
 export function CalendarPage({
+  viewState,
+  onChangeViewState,
   onOpenThoughtRecordDetail,
   onOpenQuickMood,
   onOpenDiary,
   onOpenDayView,
 }: CalendarPageProps) {
   const todayKey = toDateKey();
-  const [viewMode, setViewMode] = useState<'week' | 'month'>('month');
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
-  const [anchorDateKey, setAnchorDateKey] = useState<string>(todayKey);
+  const { viewMode, selectedDateKey, anchorDateKey } = viewState;
+  const setViewMode = (nextMode: 'week' | 'month') =>
+    onChangeViewState({ ...viewState, viewMode: nextMode });
+  const setSelectedDateKey = (nextDateKey: string) =>
+    onChangeViewState({ ...viewState, selectedDateKey: nextDateKey });
+  const setAnchorDateKey = (nextAnchorDateKey: string) =>
+    onChangeViewState({ ...viewState, anchorDateKey: nextAnchorDateKey });
 
   const thoughtRecords = useLiveQuery(
     () => db.thoughtRecords.toArray(),
@@ -94,13 +109,16 @@ export function CalendarPage({
       setAnchorDateKey(shiftDateKey(anchorDateKey, dir * 7));
       return;
     }
-    const nextMonthDate = new Date(anchorYear, anchorMonth + dir, 1);
+    const nextMonthDate = new Date(anchorYear, anchorMonth + dir, 1, 12, 0, 0, 0);
     setAnchorDateKey(toDateKey(nextMonthDate));
   };
 
   const jumpToday = () => {
-    setAnchorDateKey(todayKey);
-    setSelectedDateKey(todayKey);
+    onChangeViewState({
+      ...viewState,
+      anchorDateKey: todayKey,
+      selectedDateKey: todayKey,
+    });
   };
 
   const periodTitle =
@@ -131,9 +149,7 @@ export function CalendarPage({
 
   const selectedDiary = diaryByDate.get(selectedDateKey);
   const garminDay = cache.garmin[selectedDateKey];
-  const dayWeight =
-    cache.weights.find((w) => w.dateKey === selectedDateKey)?.kg ??
-    garminDay?.weight_kg;
+  const dayWeight = getLatestWeightForDay(cache.weights, selectedDateKey, garminDay);
 
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-5">
@@ -465,15 +481,7 @@ export function CalendarPage({
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
                   <span>{formatTimeOfDay(r.createdAt)}</span>
-                  <span className="font-medium">
-                    {r.status === 'incomplete'
-                      ? 'Óklárað'
-                      : r.status === 'draft'
-                        ? 'Uppkast'
-                        : r.reappraisalSkipped
-                          ? 'Endurmati sleppt'
-                          : 'Lokið'}
-                  </span>
+                  <ThoughtStatusBadge record={r} />
                 </div>
                 {r.situation.title?.trim() && (
                   <p className="mt-1 text-sm font-bold text-[var(--text-primary)]">
@@ -485,22 +493,14 @@ export function CalendarPage({
                     'Engin lýsing á aðstæðum'}
                 </p>
                 {r.emotions.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {r.emotions.map((em) => {
-                      const display = resolveEmotionDisplay(em.emotionId);
-                      return (
-                        <span
-                          key={em.id}
-                          className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-medium text-[#1f1c18]"
-                          style={{ backgroundColor: display.wheelFill }}
-                        >
-                          <span>{display.label}</span>
-                          <span className="tabular-nums opacity-75">
-                            {normalizeIntensityTo10(em.intensityBefore)}
-                          </span>
-                        </span>
-                      );
-                    })}
+                  <div className="mt-2">
+                    <EmotionPills
+                      emotions={r.emotions.map((em) => ({
+                        id: em.id,
+                        emotionId: em.emotionId,
+                        intensity: em.intensityBefore,
+                      }))}
+                    />
                   </div>
                 )}
               </button>
@@ -524,22 +524,8 @@ export function CalendarPage({
                 <div className="text-xs text-[var(--text-secondary)]">
                   {formatTimeOfDay(m.createdAt)}
                 </div>
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {m.emotions.map((em) => {
-                    const display = resolveEmotionDisplay(em.emotionId);
-                    return (
-                      <span
-                        key={em.id}
-                        className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-medium text-[#1f1c18]"
-                        style={{ backgroundColor: display.wheelFill }}
-                      >
-                        <span>{display.label}</span>
-                        <span className="tabular-nums opacity-75">
-                          {normalizeIntensityTo10(em.intensity)}
-                        </span>
-                      </span>
-                    );
-                  })}
+                <div className="mt-1.5">
+                  <EmotionPills emotions={m.emotions} />
                 </div>
                 {m.note.trim() && (
                   <p className="mt-1.5 text-xs text-[var(--text-secondary)]">

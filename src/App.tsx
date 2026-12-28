@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { BottomNav, type NavTab } from './components/layout/BottomNav';
 import { db, ensureSettings, useAppSettings } from './db/db';
 import {
+  hasPendingLocalChanges,
   isGitHubSyncConfigured,
   pullAllHealthData,
+  pullHampaData,
   scheduleAutoSync,
 } from './db/githubSync';
 import { toDateKey } from './domain/dates';
 import { applyTheme } from './domain/theme';
-import { CalendarPage } from './pages/CalendarPage';
+import { CalendarPage, type CalendarViewState } from './pages/CalendarPage';
 import { DayViewPage } from './pages/DayViewPage';
 import { DiaryPage } from './pages/DiaryPage';
 import { HealthPage } from './pages/HealthPage';
@@ -35,12 +37,14 @@ type RouteState =
       initialDateKey?: string;
       openInPager?: boolean;
       instanceKey: number;
+      returnTo: RouteState;
     }
   | {
       view: 'quick-mood';
       entryId: string | null;
       initialDateKey?: string;
       instanceKey: number;
+      returnTo: RouteState;
     };
 
 function getActiveTab(route: RouteState): NavTab {
@@ -53,19 +57,20 @@ function getActiveTab(route: RouteState): NavTab {
   ) {
     return route.view;
   }
-  if (
-    route.view === 'settings' ||
-    route.view === 'day' ||
-    route.view === 'record-detail'
-  ) {
-    return getActiveTab(route.returnTo);
-  }
-  return 'home';
+  return getActiveTab(route.returnTo);
 }
 
 export function App() {
   const [route, setRoute] = useState<RouteState>({ view: 'home' });
   const [instanceSeq, setInstanceSeq] = useState(1);
+  const [calendarState, setCalendarState] = useState<CalendarViewState>(() => {
+    const today = toDateKey();
+    return {
+      viewMode: 'month',
+      selectedDateKey: today,
+      anchorDateKey: today,
+    };
+  });
 
   const settings = useAppSettings();
 
@@ -74,6 +79,7 @@ export function App() {
       .then((s) => {
         applyTheme(s.theme);
         if (isGitHubSyncConfigured(s) && navigator.onLine !== false) {
+          void pullHampaData(db).catch(() => {});
           void pullAllHealthData(db).catch(() => {});
         }
       })
@@ -82,13 +88,16 @@ export function App() {
 
   useEffect(() => {
     const onOnline = () => {
-      scheduleAutoSync(db);
       db.settings
         .get('main')
         .then((s) => {
-          if (isGitHubSyncConfigured(s)) {
-            void pullAllHealthData(db).catch(() => {});
+          if (!isGitHubSyncConfigured(s)) return;
+          if (hasPendingLocalChanges()) {
+            scheduleAutoSync(db);
+          } else {
+            void pullHampaData(db).catch(() => {});
           }
+          void pullAllHealthData(db).catch(() => {});
         })
         .catch(() => {});
     };
@@ -115,6 +124,7 @@ export function App() {
       initialDateKey,
       openInPager: false,
       instanceKey: nextKey,
+      returnTo: route,
     });
   };
 
@@ -122,6 +132,7 @@ export function App() {
     id: string,
     initialColumn: 1 | 2 | 3 | 4 = 1,
     openInPager = initialColumn === 4,
+    returnToOverride?: RouteState,
   ) => {
     const nextKey = instanceSeq + 1;
     setInstanceSeq(nextKey);
@@ -131,6 +142,7 @@ export function App() {
       initialColumn,
       openInPager,
       instanceKey: nextKey,
+      returnTo: returnToOverride ?? route,
     });
   };
 
@@ -150,6 +162,7 @@ export function App() {
       entryId: null,
       initialDateKey,
       instanceKey: nextKey,
+      returnTo: route,
     });
   };
 
@@ -160,6 +173,7 @@ export function App() {
       view: 'quick-mood',
       entryId: id,
       instanceKey: nextKey,
+      returnTo: route,
     });
   };
 
@@ -207,6 +221,8 @@ export function App() {
 
         {route.view === 'calendar' && (
           <CalendarPage
+            viewState={calendarState}
+            onChangeViewState={setCalendarState}
             onOpenThoughtRecordDetail={openThoughtRecordDetail}
             onOpenQuickMood={openExistingQuickMood}
             onOpenDiary={(dateKey) => setRoute({ view: 'diary', dateKey })}
@@ -233,7 +249,7 @@ export function App() {
             recordId={route.recordId}
             onBack={() => setRoute(route.returnTo)}
             onEdit={(id, col) =>
-              openExistingThoughtRecordEdit(id, col ?? 1, col === 4)
+              openExistingThoughtRecordEdit(id, col ?? 1, col === 4, route.returnTo)
             }
           />
         )}
@@ -263,7 +279,7 @@ export function App() {
             initialColumn={route.initialColumn}
             initialDateKey={route.initialDateKey}
             openInPager={route.openInPager}
-            onBack={() => setRoute({ view: 'home' })}
+            onBack={() => setRoute(route.returnTo)}
           />
         )}
 
@@ -272,9 +288,9 @@ export function App() {
             key={route.instanceKey}
             entryId={route.entryId}
             initialDateKey={route.initialDateKey}
-            onBack={() => setRoute({ view: 'home' })}
+            onBack={() => setRoute(route.returnTo)}
             onConvertToThoughtRecord={(newRecordId) =>
-              openExistingThoughtRecordEdit(newRecordId, 1, false)
+              openExistingThoughtRecordEdit(newRecordId, 1, false, route.returnTo)
             }
           />
         )}

@@ -1,16 +1,20 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDefaultSettings, HampaDB } from '../db/db';
+import { createDefaultSettings, HampaDB, recordDeletion } from '../db/db';
 import {
   base64ToUtf8,
+  getGitHubFile,
   GitHubApiError,
   parseHealthManagerProCsv,
+  parseLocaleNumber,
   pullAllHealthData,
   pushHampaData,
+  pushHealthConfig,
   pushStoryMarkdown,
+  pushWeights,
   utf8ToBase64,
 } from '../db/githubSync';
-import type { ThoughtRecord } from '../db/schema';
+import type { RemoteHealthConfig, ThoughtRecord } from '../db/schema';
 
 describe('githubSync', () => {
   let testDb: HampaDB;
@@ -116,7 +120,7 @@ describe('githubSync', () => {
       },
     };
 
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const match = Object.entries(fileMap).find(([p]) =>
         url.includes(`/contents/${p.split('/').map(encodeURIComponent).join('/')}`),
@@ -125,6 +129,13 @@ describe('githubSync', () => {
         return new Response('Not found', { status: 404 });
       }
       const [, data] = match;
+      const headers = new Headers(init?.headers);
+      if (headers.get('Accept')?.includes('application/vnd.github.raw+json')) {
+        return new Response(data.content, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      }
       return new Response(
         JSON.stringify({
           sha: data.sha,
@@ -234,5 +245,177 @@ describe('githubSync', () => {
     await expect(
       pushStoryMarkdown('# Mín útgáfa', 'old-sha', testDb, mockFetch),
     ).rejects.toThrow(GitHubApiError);
+  });
+
+  it('prevents deleted ThoughtRecord and converted QuickMood from resurrecting via tombstones', async () => {
+    const deletedThought: ThoughtRecord = {
+      id: 'del-thought-1',
+      dateKey: '2026-12-24',
+      createdAt: '2026-12-24T08:00:00.000Z',
+      updatedAt: '2026-12-24T08:05:00.000Z',
+      status: 'draft',
+      situation: { description: 'Á að eyðast', tags: [] },
+      emotions: [],
+      thoughts: [],
+      thoughtGroups: [],
+    };
+    const convertedMood = {
+      id: 'qm-converted-1',
+      dateKey: '2026-12-24',
+      createdAt: '2026-12-24T09:00:00.000Z',
+      updatedAt: '2026-12-24T09:00:00.000Z',
+      emotions: [{ id: 'e1', emotionId: 'hamingja.ro', intensity: 6 }],
+    };
+
+    await recordDeletion('thoughtRecords', 'del-thought-1', testDb);
+    await recordDeletion('quickMoods', 'qm-converted-1', testDb);
+
+    const remoteBackup = {
+      app: 'HAMpa',
+      schemaVersion: 2,
+      exportedAt: '2026-12-24T11:00:00.000Z',
+      data: {
+        thoughtRecords: [deletedThought],
+        quickMoods: [convertedMood],
+        diaryEntries: [],
+        settings: createDefaultSettings(),
+      },
+    };
+
+    let uploaded: Record<string, unknown> | undefined;
+    const mockFetch = vi.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? 'GET') === 'GET') {
+          return new Response(
+            JSON.stringify({
+              sha: 'sha-1',
+              content: utf8ToBase64(JSON.stringify(remoteBackup)),
+            }),
+            { status: 200 },
+          );
+        }
+        uploaded = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({ content: { sha: 'sha-2' } }), { status: 200 });
+      },
+    ) as unknown as typeof fetch;
+
+    await pushHampaData(testDb, mockFetch);
+    const decoded = JSON.parse(base64ToUtf8(String(uploaded?.content ?? '')));
+    expect(decoded.data.thoughtRecords).toHaveLength(0);
+    expect(decoded.data.quickMoods).toHaveLength(0);
+    expect(decoded.data.tombstones).toHaveLength(2);
+    expect(await testDb.thoughtRecords.get('del-thought-1')).toBeUndefined();
+    expect(await testDb.quickMoods.get('qm-converted-1')).toBeUndefined();
+  });
+
+  it('throws instead of overwriting when remote hampa.json or weights.json is corrupt', async () => {
+    const corruptFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          JSON.stringify({
+            sha: 'sha-bad',
+            content: utf8ToBase64('{corrupt json'),
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error('PUT must not be called for corrupt remote file');
+    }) as unknown as typeof fetch;
+
+    await expect(pushHampaData(testDb, corruptFetch)).rejects.toThrow();
+    await expect(
+      pushWeights([{ id: 'w1', dateKey: '2026-12-24', kg: 80, source: 'manual' }], testDb, corruptFetch),
+    ).rejects.toThrow();
+  });
+
+  it('preserves remote recipient and milestones in pushHealthConfig when local fallback fields are empty', async () => {
+    const remoteConfig: RemoteHealthConfig = {
+      email: {
+        recipient: 'remote@example.com',
+        morningEnabled: true,
+        eveningEnabled: true,
+        morningTime: '08:30',
+        eveningTime: '20:30',
+        timezone: 'Atlantic/Reykjavik',
+      },
+      milestones: [{ dateKey: '2026-12-08', label: 'Tímamót', type: 'medication' }],
+    };
+
+    const localFallback: RemoteHealthConfig = {
+      email: {
+        recipient: '',
+        morningEnabled: false,
+        eveningEnabled: true,
+        morningTime: '09:00',
+        eveningTime: '20:00',
+        timezone: 'Atlantic/Reykjavik',
+      },
+      milestones: [],
+    };
+
+    let uploaded: RemoteHealthConfig | undefined;
+    const mockFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          JSON.stringify({
+            sha: 'sha-cfg-1',
+            content: utf8ToBase64(JSON.stringify(remoteConfig)),
+          }),
+          { status: 200 },
+        );
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { content: string };
+      uploaded = JSON.parse(base64ToUtf8(body.content)) as RemoteHealthConfig;
+      return new Response(JSON.stringify({ content: { sha: 'sha-cfg-2' } }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const merged = await pushHealthConfig(localFallback, testDb, mockFetch);
+    expect(merged.email.recipient).toBe('remote@example.com');
+    expect(merged.email.morningEnabled).toBe(false);
+    expect(merged.milestones).toEqual(remoteConfig.milestones);
+    expect(uploaded?.email.recipient).toBe('remote@example.com');
+    expect(uploaded?.milestones).toEqual(remoteConfig.milestones);
+  });
+
+  it('uses cache: no-store and falls back to raw mode when encoding is none', async () => {
+    const settings = await testDb.settings.get('main');
+    const gh = settings!.github!;
+    const calls: Array<{ init?: RequestInit }> = [];
+
+    const mockFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ init });
+      const headers = new Headers(init?.headers);
+      if (headers.get('Accept')?.includes('application/vnd.github.raw+json')) {
+        return new Response('{"ok":true}', { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ sha: 'sha-large', encoding: 'none', size: 2_000_000, content: '' }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const file = await getGitHubFile(gh, 'data/garmin.json', mockFetch);
+    expect(file).toEqual({ content: '{"ok":true}', sha: 'sha-large' });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.init?.cache).toBe('no-store');
+    expect(calls[1]?.init?.cache).toBe('no-store');
+    expect(new Headers(calls[1]?.init?.headers).get('Accept')).toBe(
+      'application/vnd.github.raw+json',
+    );
+  });
+
+  it('parses locale numbers with thousands separators and rejects invalid DD/MM/YYYY dates', () => {
+    expect(parseLocaleNumber('1.234,5')).toBe(1234.5);
+    expect(parseLocaleNumber('-3,100.4')).toBe(-3100.4);
+    expect(parseLocaleNumber('1.234.567')).toBe(1234567);
+
+    const csv = [
+      'Date;Time;kg',
+      '11/25/2026;07:00;82.0', // MM/DD/YYYY invalid under DD/MM/YYYY
+      '25/11/2026;07:00;82,5',
+    ].join('\n');
+    const entries = parseHealthManagerProCsv(csv);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ dateKey: '2026-11-25', kg: 82.5 });
   });
 });

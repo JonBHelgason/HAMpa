@@ -10,12 +10,12 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
+      includeAssets: ['icon-192.png', 'icon-512.png'],
       manifest: {
-        name: 'HAMpa — Hugsanaskrá og dagbók',
+        name: 'HAMpa — Hugsanaskrá, dagbók og heilsa',
         short_name: 'HAMpa',
         description:
-          'Verkfæri í hugrænni atferlismeðferð (HAM) — hugsanaskrá, líðan, dagbók, dagatal og mynstur á íslensku.',
+          'Verkfæri í hugrænni atferlismeðferð (HAM) — hugsanaskrá, líðan (1–10), dagbók, dagatal, mynstur og valfrjáls heilsusamstilling á íslensku.',
         lang: 'is',
         start_url: '.',
         scope: '.',

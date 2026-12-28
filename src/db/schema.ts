@@ -113,8 +113,21 @@ export interface GitHubSyncSettings {
   lastSyncError?: string;
 }
 
+export type DeletionEntityKind =
+  | 'thoughtRecords'
+  | 'quickMoods'
+  | 'diaryEntries';
+
+export interface DeletionTombstone {
+  id: string; // `${kind}:${entityId}`
+  kind: DeletionEntityKind;
+  entityId: string;
+  deletedAt: string;
+}
+
 export interface AppSettings {
   id: 'main';
+  updatedAt?: string;
   theme: ThemePreference;
   customTags: string[];
   hiddenDefaultTags: string[];
@@ -133,6 +146,7 @@ export interface HampaBackupV1 {
     quickMoods: QuickMoodEntry[];
     diaryEntries: DiaryEntry[];
     settings: AppSettings;
+    tombstones?: DeletionTombstone[];
   };
 }
 

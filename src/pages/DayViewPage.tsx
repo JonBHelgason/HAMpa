@@ -8,11 +8,12 @@ import {
   Moon,
 } from 'lucide-react';
 import { DayEmotionRing } from '../components/ui/DayEmotionRing';
-import { LEVEL_LABELS } from '../data/defaults';
 import {
-  normalizeIntensityTo10,
-  resolveEmotionDisplay,
-} from '../data/emotionWheel';
+  EmotionPills,
+  getLatestWeightForDay,
+  ThoughtStatusBadge,
+} from '../components/ui/EntryBadges';
+import { LEVEL_LABELS } from '../data/defaults';
 import { db, useHealthCache } from '../db/db';
 import { computeDayEmotionBlend } from '../domain/calendar';
 import {
@@ -59,7 +60,7 @@ export function DayViewPage({
   const segments = computeDayEmotionBlend(thoughtRecords, quickMoods, dateKey);
   const dayNumber = parseDateKey(dateKey).getDate();
   const garminDay = cache.garmin[dateKey];
-  const dayWeight = cache.weights.find((w) => w.dateKey === dateKey)?.kg ?? garminDay?.weight_kg;
+  const dayWeight = getLatestWeightForDay(cache.weights, dateKey, garminDay);
 
   const combined = [
     ...thoughtRecords.map((r) => ({
@@ -291,13 +292,7 @@ export function DayViewPage({
                     <span className="text-xs font-medium text-[var(--text-secondary)]">
                       Hugsanaskráning · kl. {formatTimeOfDay(r.createdAt)}
                     </span>
-                    <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold">
-                      {r.status === 'completed'
-                        ? 'Lokið'
-                        : r.status === 'incomplete'
-                          ? 'Ókláruð'
-                          : 'Drög'}
-                    </span>
+                    <ThoughtStatusBadge record={r} />
                   </div>
                   {r.situation.title?.trim() && (
                     <div className="text-sm font-bold text-[var(--text-primary)]">
@@ -308,20 +303,13 @@ export function DayViewPage({
                     {r.situation.description || 'Án lýsingar'}
                   </p>
                   {r.emotions.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {r.emotions.map((em) => {
-                        const d = resolveEmotionDisplay(em.emotionId);
-                        return (
-                          <span
-                            key={em.id}
-                            className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-semibold text-[#1f1c18]"
-                            style={{ backgroundColor: d.wheelFill }}
-                          >
-                            {d.label} {normalizeIntensityTo10(em.intensityBefore)}
-                          </span>
-                        );
-                      })}
-                    </div>
+                    <EmotionPills
+                      emotions={r.emotions.map((em) => ({
+                        id: em.id,
+                        emotionId: em.emotionId,
+                        intensity: em.intensityBefore,
+                      }))}
+                    />
                   )}
                 </button>
               );
@@ -338,20 +326,7 @@ export function DayViewPage({
                 <div className="text-xs font-medium text-[var(--text-secondary)]">
                   Líðanskráning · kl. {formatTimeOfDay(m.createdAt)}
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {m.emotions.map((em) => {
-                    const d = resolveEmotionDisplay(em.emotionId);
-                    return (
-                      <span
-                        key={em.id}
-                        className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-semibold text-[#1f1c18]"
-                        style={{ backgroundColor: d.wheelFill }}
-                      >
-                        {d.label} {normalizeIntensityTo10(em.intensity)}
-                      </span>
-                    );
-                  })}
-                </div>
+                <EmotionPills emotions={m.emotions} />
                 {m.note && (
                   <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">
                     {m.note}

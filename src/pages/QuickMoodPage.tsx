@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmotionWheelPicker } from '../components/wheel/EmotionWheelPicker';
 import { normalizeIntensityTo10 } from '../data/emotionWheel';
-import { db } from '../db/db';
+import { db, makeTombstoneId, recordDeletion } from '../db/db';
 import { scheduleAutoSync } from '../db/githubSync';
 import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
-import { toDateKey } from '../domain/dates';
+import { toDateKey, toLocalDatetimeValue } from '../domain/dates';
 import { createEmptyThoughtRecord, createId } from '../domain/thoughtRecord';
 
 interface QuickMoodPageProps {
@@ -14,13 +14,6 @@ interface QuickMoodPageProps {
   initialDateKey?: string;
   onBack: () => void;
   onConvertToThoughtRecord?: (newRecordId: string) => void;
-}
-
-function toLocalDatetimeValue(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function QuickMoodPage({
@@ -149,12 +142,24 @@ export function QuickMoodPage({
         intensityBefore: normalizeIntensityTo10(em.intensity),
       })),
     };
-    await db.transaction('rw', db.thoughtRecords, db.quickMoods, async () => {
-      await db.thoughtRecords.put(converted);
-      if (entryId) {
-        await db.quickMoods.delete(entryId);
-      }
-    });
+    await db.transaction(
+      'rw',
+      db.thoughtRecords,
+      db.quickMoods,
+      db.tombstones,
+      async () => {
+        await db.thoughtRecords.put(converted);
+        if (entryId) {
+          await db.quickMoods.delete(entryId);
+          await db.tombstones.put({
+            id: makeTombstoneId('quickMoods', entryId),
+            kind: 'quickMoods',
+            entityId: entryId,
+            deletedAt: nowIso,
+          });
+        }
+      },
+    );
     scheduleAutoSync(db);
     if (onConvertToThoughtRecord) {
       onConvertToThoughtRecord(converted.id);
@@ -165,7 +170,7 @@ export function QuickMoodPage({
 
   const handleDelete = async () => {
     if (entryId) {
-      await db.quickMoods.delete(entryId);
+      await recordDeletion('quickMoods', entryId, db);
       scheduleAutoSync(db);
     }
     onBack();

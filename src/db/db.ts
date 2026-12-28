@@ -1,9 +1,11 @@
 import Dexie, { type Table } from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { DEFAULT_EVENING_HABITS, DEFAULT_TAGS } from '../data/defaults';
+import { DEFAULT_EVENING_HABITS, DEFAULT_TAGS, TAG_GROUPS } from '../data/defaults';
 import { normalizeIntensityTo10 } from '../data/emotionWheel';
 import type {
   AppSettings,
+  DeletionEntityKind,
+  DeletionTombstone,
   DiaryEntry,
   HealthCacheRecord,
   QuickMoodEntry,
@@ -16,6 +18,7 @@ export class HampaDB extends Dexie {
   diaryEntries!: Table<DiaryEntry, string>;
   settings!: Table<AppSettings, string>;
   healthCache!: Table<HealthCacheRecord, string>;
+  tombstones!: Table<DeletionTombstone, string>;
 
   constructor(name = 'hampa-db') {
     super(name);
@@ -60,10 +63,56 @@ export class HampaDB extends Dexie {
             }));
           });
       });
+
+    this.version(3).stores({
+      thoughtRecords: 'id, dateKey, status, createdAt, updatedAt',
+      quickMoods: 'id, dateKey, createdAt',
+      diaryEntries: 'dateKey, updatedAt',
+      settings: 'id',
+      healthCache: 'id',
+      tombstones: 'id, kind, deletedAt',
+    });
   }
 }
 
 export const db = new HampaDB();
+
+export function makeTombstoneId(
+  kind: DeletionEntityKind,
+  entityId: string,
+): string {
+  return `${kind}:${entityId}`;
+}
+
+export async function recordDeletion(
+  kind: DeletionEntityKind,
+  entityId: string,
+  database: HampaDB = db,
+): Promise<void> {
+  const tombstone: DeletionTombstone = {
+    id: makeTombstoneId(kind, entityId),
+    kind,
+    entityId,
+    deletedAt: new Date().toISOString(),
+  };
+  await database.transaction(
+    'rw',
+    database[kind],
+    database.tombstones,
+    async () => {
+      await database[kind].delete(entityId);
+      await database.tombstones.put(tombstone);
+    },
+  );
+}
+
+export async function clearDeletionTombstone(
+  kind: DeletionEntityKind,
+  entityId: string,
+  database: HampaDB = db,
+): Promise<void> {
+  await database.tombstones.delete(makeTombstoneId(kind, entityId));
+}
 
 export function createDefaultSettings(): AppSettings {
   return {
@@ -112,12 +161,34 @@ export function useHealthCache(): HealthCacheRecord {
   );
 }
 
-export function getVisibleTags(settings: AppSettings): string[] {
+export function getHiddenDefaultTagsSet(settings: AppSettings): Set<string> {
   const hiddenSet = new Set(settings.hiddenDefaultTags);
+  const gHidden = settings.groupedHiddenTags;
+  if (gHidden) {
+    for (const tag of DEFAULT_TAGS) {
+      const groupsWithTag = TAG_GROUPS.filter((g) => g.items.includes(tag));
+      if (
+        groupsWithTag.length > 0 &&
+        groupsWithTag.every((g) => gHidden[g.id]?.includes(tag))
+      ) {
+        hiddenSet.add(tag);
+      }
+    }
+  }
+  return hiddenSet;
+}
+
+export function getVisibleTags(settings: AppSettings): string[] {
+  const hiddenSet = getHiddenDefaultTagsSet(settings);
   const visibleDefaults = DEFAULT_TAGS.filter((t) => !hiddenSet.has(t));
   const seen = new Set<string>(visibleDefaults.map((t) => t.toLowerCase()));
   const result = [...visibleDefaults];
-  for (const tag of settings.customTags) {
+  const gCustom = settings.groupedCustomTags;
+  const allCustom = [
+    ...settings.customTags,
+    ...(gCustom ? [...gCustom.tema, ...gCustom.folk, ...gCustom.stadur] : []),
+  ];
+  for (const tag of allCustom) {
     const trimmed = tag.trim();
     if (!trimmed) continue;
     const key = trimmed.toLowerCase();
