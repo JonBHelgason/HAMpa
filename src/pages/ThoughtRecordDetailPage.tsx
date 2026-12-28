@@ -2,13 +2,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { getDistortionById } from '../data/distortions';
 import {
-  normalizeIntensityTo10,
-  resolveEmotionDisplay,
-} from '../data/emotionWheel';
+  EmotionPills,
+  ThoughtStatusBadge,
+} from '../components/ui/EntryBadges';
+import { getDistortionById } from '../data/distortions';
+import { resolveEmotionDisplay } from '../data/emotionWheel';
 import { GUIDING_PROMPTS } from '../data/prompts';
-import { db } from '../db/db';
+import { db, recordDeletion } from '../db/db';
 import { scheduleAutoSync } from '../db/githubSync';
 import { formatIcelandicDate, formatTimeOfDay } from '../domain/dates';
 
@@ -55,7 +56,7 @@ export function ThoughtRecordDetailPage({
   }
 
   const handleDelete = async () => {
-    await db.thoughtRecords.delete(record.id);
+    await recordDeletion('thoughtRecords', record.id, db);
     scheduleAutoSync(db);
     onBack();
   };
@@ -95,19 +96,7 @@ export function ThoughtRecordDetailPage({
         <div className="text-xs font-medium text-[var(--text-secondary)]">
           {formatIcelandicDate(record.dateKey)} · kl. {formatTimeOfDay(record.createdAt)}
         </div>
-        <span
-          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-            record.status === 'completed'
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
-          }`}
-        >
-          {record.status === 'completed'
-            ? 'Lokið'
-            : record.status === 'incomplete'
-              ? 'Ókláruð'
-              : 'Drög'}
-        </span>
+        <ThoughtStatusBadge record={record} />
       </div>
 
       {/* Situation */}
@@ -147,28 +136,15 @@ export function ThoughtRecordDetailPage({
         {record.emotions.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">Engar tilfinningar skráðar.</p>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            {record.emotions.map((em) => {
-              const display = resolveEmotionDisplay(em.emotionId);
-              const before = normalizeIntensityTo10(em.intensityBefore);
-              const after =
-                typeof em.intensityAfter === 'number'
-                  ? normalizeIntensityTo10(em.intensityAfter)
-                  : undefined;
-              return (
-                <span
-                  key={em.id}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-black/10 px-3 py-1 text-xs font-semibold text-[#1f1c18]"
-                  style={{ backgroundColor: display.wheelFill }}
-                >
-                  <span>{display.label}</span>
-                  <span className="tabular-nums opacity-80">
-                    {after !== undefined ? `${before} → ${after}` : `${before}`}
-                  </span>
-                </span>
-              );
-            })}
-          </div>
+          <EmotionPills
+            emotions={record.emotions.map((em) => ({
+              id: em.id,
+              emotionId: em.emotionId,
+              intensity: em.intensityBefore,
+              intensityAfter: em.intensityAfter,
+            }))}
+            showAfter
+          />
         )}
       </section>
 

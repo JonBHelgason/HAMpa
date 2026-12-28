@@ -378,4 +378,117 @@ describe('backup and restore', () => {
     await restoreBackup(testDb, parsedV1.backup, 'replace');
     expect((await testDb.settings.get('main'))?.github?.token).toBe('local-pat-secret');
   });
+
+  it('normalizes missing QuickMood note and updatedAt fields on import', () => {
+    const payload = {
+      app: 'HAMpa',
+      schemaVersion: 2,
+      exportedAt: '2026-12-25T10:00:00.000Z',
+      data: {
+        thoughtRecords: [],
+        quickMoods: [
+          {
+            id: 'qm-minimal',
+            dateKey: '2026-12-25',
+            createdAt: '2026-12-25T09:00:00.000Z',
+            emotions: [{ id: 'e1', emotionId: 'hamingja.ro', intensity: 5 }],
+          },
+        ],
+        diaryEntries: [],
+        settings: createDefaultSettings(),
+      },
+    };
+    const parsed = parseAndValidateBackup(JSON.stringify(payload));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.backup.data.quickMoods[0]).toMatchObject({
+      id: 'qm-minimal',
+      updatedAt: '2026-12-25T09:00:00.000Z',
+    });
+    expect(parsed.backup.data.quickMoods[0]?.note).toBe('');
+  });
+
+  it('scales schemaVersion 1 percentage intensities (60% -> 6, 10% -> 1)', () => {
+    const v1Payload = {
+      app: 'HAMpa',
+      schemaVersion: 1,
+      exportedAt: '2026-12-20T10:00:00.000Z',
+      data: {
+        thoughtRecords: [
+          {
+            id: 'v1-scale',
+            dateKey: '2026-12-20',
+            createdAt: '2026-12-20T10:00:00.000Z',
+            updatedAt: '2026-12-20T10:00:00.000Z',
+            status: 'completed',
+            situation: { description: 'Próf', tags: [] },
+            emotions: [
+              {
+                id: 'e1',
+                emotionId: 'otti.kvidi',
+                intensityBefore: 60,
+                intensityAfter: 10,
+              },
+            ],
+            thoughts: [],
+            thoughtGroups: [],
+          },
+        ],
+        quickMoods: [
+          {
+            id: 'qm-v1',
+            dateKey: '2026-12-20',
+            createdAt: '2026-12-20T11:00:00.000Z',
+            updatedAt: '2026-12-20T11:00:00.000Z',
+            emotions: [{ id: 'me1', emotionId: 'hamingja.ro', intensity: 10 }],
+          },
+        ],
+        diaryEntries: [],
+        settings: createDefaultSettings(),
+      },
+    };
+    const parsed = parseAndValidateBackup(JSON.stringify(v1Payload));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.backup.data.thoughtRecords[0]?.emotions[0]?.intensityBefore).toBe(6);
+    expect(parsed.backup.data.thoughtRecords[0]?.emotions[0]?.intensityAfter).toBe(1);
+    expect(parsed.backup.data.quickMoods[0]?.emotions[0]?.intensity).toBe(1);
+  });
+
+  it('prefers newer updatedAt settings snapshot so deleted custom tags and habits stay deleted', async () => {
+    await testDb.settings.put({
+      ...createDefaultSettings(),
+      theme: 'dark',
+      updatedAt: '2026-12-25T12:00:00.000Z',
+      customTags: ['Eftir'],
+      eveningHabits: [{ id: 'h-keep', label: 'Göngutúr', active: true }],
+    });
+
+    const olderRemoteBackup: HampaBackupV1 = {
+      app: 'HAMpa',
+      schemaVersion: 2,
+      exportedAt: '2026-12-25T10:00:00.000Z',
+      data: {
+        thoughtRecords: [],
+        quickMoods: [],
+        diaryEntries: [],
+        settings: {
+          ...createDefaultSettings(),
+          theme: 'light',
+          updatedAt: '2026-12-25T08:00:00.000Z',
+          customTags: ['Eftir', 'Eytt merki'],
+          eveningHabits: [
+            { id: 'h-keep', label: 'Göngutúr', active: true },
+            { id: 'h-deleted', label: 'Eydd venja', active: true },
+          ],
+        },
+      },
+    };
+
+    await restoreBackup(testDb, olderRemoteBackup, 'merge');
+    const merged = await testDb.settings.get('main');
+    expect(merged?.theme).toBe('dark');
+    expect(merged?.customTags).toEqual(['Eftir']);
+    expect(merged?.eveningHabits.map((h) => h.id)).toEqual(['h-keep']);
+  });
 });

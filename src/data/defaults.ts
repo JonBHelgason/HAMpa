@@ -63,14 +63,6 @@ export const DEFAULT_EVENING_HABITS: DefaultHabitTemplate[] = [
   { id: 'habit-gott', label: 'Gerði eitthvað gott fyrir sjálfan mig' },
 ];
 
-export const DIARY_SCALES: Record<number, string> = {
-  1: 'Mjög slæmt',
-  2: 'Slæmt',
-  3: 'Í lagi',
-  4: 'Gott',
-  5: 'Mjög gott',
-};
-
 export const ENERGY_SCALES: Record<number, string> = {
   1: 'Mjög lítil',
   2: 'Lítil',

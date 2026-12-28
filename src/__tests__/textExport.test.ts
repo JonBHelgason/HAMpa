@@ -100,4 +100,46 @@ describe('textExport', () => {
     expect(txt).toContain('Meðalsvefn: 7.5 klst.');
     expect(txt).not.toContain('Utan tímabils');
   });
+
+  it('deduplicates identical ljos and balancedThought and falls back to legacy rok', () => {
+    const thoughts: ThoughtRecord[] = [
+      {
+        id: 't-dup',
+        dateKey: '2026-12-24',
+        createdAt: '2026-12-24T10:00:00.000Z',
+        updatedAt: '2026-12-24T10:00:00.000Z',
+        status: 'completed',
+        situation: { description: 'Sama svar', tags: [] },
+        emotions: [],
+        thoughts: [{ id: 'th1', text: 'Sjálfvirk hugsun', groupId: 'g1' }],
+        thoughtGroups: [
+          {
+            id: 'g1',
+            beliefBefore: 70,
+            beliefAfter: 30,
+            distortionIds: [],
+            promptAnswers: {
+              rok: 'Eldra rök-svar',
+              ljos: 'Raunsærri mynd',
+            },
+            balancedThought: 'Raunsærri mynd',
+          },
+        ],
+      },
+    ];
+
+    const txt = buildTextExport({
+      fromDateKey: '2026-12-20',
+      toDateKey: '2026-12-25',
+      thoughtRecords: thoughts,
+      quickMoods: [],
+      diaryEntries: [],
+      includeHealthSummary: false,
+    });
+
+    expect(txt).toContain('Eldra rök-svar');
+    const occurrences = txt.match(/Raunsærri mynd/g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expect(txt).not.toContain('Annað ljós / jafnvægari hugsun:');
+  });
 });

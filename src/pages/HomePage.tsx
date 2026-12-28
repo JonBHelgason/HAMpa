@@ -15,10 +15,10 @@ import { useMemo, useState } from 'react';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { DayEmotionRing } from '../components/ui/DayEmotionRing';
 import {
-  normalizeIntensityTo10,
-  resolveEmotionDisplay,
-} from '../data/emotionWheel';
-import { db, useAppSettings, useHealthCache } from '../db/db';
+  EmotionPills,
+  ThoughtStatusBadge,
+} from '../components/ui/EntryBadges';
+import { db, recordDeletion, useAppSettings, useHealthCache } from '../db/db';
 import {
   isGitHubSyncConfigured,
   scheduleAutoSync,
@@ -27,6 +27,7 @@ import {
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import { computeDayEmotionBlend } from '../domain/calendar';
 import {
+  formatIcelandicDate,
   formatRelativeAge,
   formatShortIcelandicDate,
   formatTimeOfDay,
@@ -47,74 +48,6 @@ interface HomePageProps {
 }
 
 const WEEK_INITIALS = ['M', 'Þ', 'M', 'F', 'F', 'L', 'S'];
-
-function StatusBadge({ record }: { record: ThoughtRecord }) {
-  if (record.status === 'draft') {
-    return (
-      <span className="rounded-full border bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-        Uppkast
-      </span>
-    );
-  }
-  if (record.status === 'incomplete') {
-    return (
-      <span
-        className="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
-        style={{
-          backgroundColor: 'var(--warning-bg)',
-          color: 'var(--warning-text)',
-          borderColor: 'var(--warning-border)',
-        }}
-      >
-        Óklárað
-      </span>
-    );
-  }
-  if (record.reappraisalSkipped) {
-    return (
-      <span className="rounded-full border bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-        Endurmati sleppt
-      </span>
-    );
-  }
-  return (
-    <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-      Lokið
-    </span>
-  );
-}
-
-function EmotionDots({
-  emotions,
-}: {
-  emotions: Array<{ emotionId: string; intensity: number }>;
-}) {
-  if (emotions.length === 0) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {emotions.slice(0, 4).map((em, idx) => {
-        const display = resolveEmotionDisplay(em.emotionId);
-        return (
-          <span
-            key={`${em.emotionId}-${idx}`}
-            className="inline-flex items-center gap-1 rounded-full border border-black/10 px-2 py-0.5 text-[11px] font-medium text-[#1f1c18]"
-            style={{ backgroundColor: display.wheelFill }}
-          >
-            <span>{display.label}</span>
-            <span className="tabular-nums opacity-75">
-              {normalizeIntensityTo10(em.intensity)}
-            </span>
-          </span>
-        );
-      })}
-      {emotions.length > 4 && (
-        <span className="text-[11px] text-[var(--text-secondary)]">
-          +{emotions.length - 4}
-        </span>
-      )}
-    </div>
-  );
-}
 
 export function HomePage({
   onNewThoughtRecord,
@@ -158,7 +91,14 @@ export function HomePage({
     () => new Set(diaryEntries.map((d) => d.dateKey)),
     [diaryEntries],
   );
-  const latestSummary = cache.summaries[0];
+  const latestSummary = useMemo(() => {
+    if (cache.summaries.length === 0) return undefined;
+    return [...cache.summaries].sort((a, b) => {
+      const cmp = (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+      if (cmp !== 0) return cmp;
+      return b.dateKey.localeCompare(a.dateKey);
+    })[0];
+  }, [cache.summaries]);
 
   const grouped = groupHomeEntries(thoughtRecords, quickMoods);
   const syncReady = isGitHubSyncConfigured(settings);
@@ -176,9 +116,9 @@ export function HomePage({
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     if (deleteTarget.kind === 'thought') {
-      await db.thoughtRecords.delete(deleteTarget.id);
+      await recordDeletion('thoughtRecords', deleteTarget.id, db);
     } else {
-      await db.quickMoods.delete(deleteTarget.id);
+      await recordDeletion('quickMoods', deleteTarget.id, db);
     }
     scheduleAutoSync(db);
     setDeleteTarget(null);
@@ -204,7 +144,7 @@ export function HomePage({
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge record={r} />
+              <ThoughtStatusBadge record={r} />
               <span className="text-xs text-[var(--text-secondary)]">
                 {showDate ? `${formatShortIcelandicDate(r.dateKey)} · ` : ''}
                 {formatTimeOfDay(r.createdAt)}
@@ -236,11 +176,13 @@ export function HomePage({
 
           {(r.emotions.length > 0 || r.situation.tags.length > 0) && (
             <div className="mt-3 flex flex-col gap-2">
-              <EmotionDots
+              <EmotionPills
                 emotions={r.emotions.map((em) => ({
+                  id: em.id,
                   emotionId: em.emotionId,
                   intensity: em.intensityBefore,
                 }))}
+                max={4}
               />
               {r.situation.tags.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
@@ -300,7 +242,7 @@ export function HomePage({
         </div>
 
         <div className="mt-2.5">
-          <EmotionDots emotions={m.emotions} />
+          <EmotionPills emotions={m.emotions} max={4} />
         </div>
 
         {m.note.trim() && (
@@ -455,6 +397,7 @@ export function HomePage({
               key={dk}
               type="button"
               disabled={isFuture}
+              aria-label={formatIcelandicDate(dk)}
               onClick={() => onOpenDayView(dk)}
               className={`flex flex-col items-center gap-1 rounded-xl py-1 transition-colors ${
                 isFuture ? 'opacity-35' : 'hover:bg-[var(--bg-subtle)]'
@@ -583,11 +526,13 @@ export function HomePage({
                 </p>
 
                 <div className="mt-3 flex items-center justify-between gap-2">
-                  <EmotionDots
+                  <EmotionPills
                     emotions={r.emotions.map((em) => ({
+                      id: em.id,
                       emotionId: em.emotionId,
                       intensity: em.intensityBefore,
                     }))}
+                    max={4}
                   />
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)]">
                     <span>Endurmeta</span>

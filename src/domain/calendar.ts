@@ -1,4 +1,4 @@
-import { resolveEmotionDisplay } from '../data/emotionWheel';
+import { normalizeIntensityTo10, resolveEmotionDisplay } from '../data/emotionWheel';
 import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
 
 export interface DayEmotionSegment {
@@ -29,7 +29,7 @@ export function computeDayEmotionBlend(
   const addSample = (emotionId: string, intensity: number) => {
     const resolved = resolveEmotionDisplay(emotionId);
     const key = resolved.groupKey;
-    const clamped = Math.max(0, intensity);
+    const clamped = normalizeIntensityTo10(intensity);
     totals.set(key, (totals.get(key) ?? 0) + clamped);
     rawCounts.set(key, (rawCounts.get(key) ?? 0) + 1);
     if (!meta.has(key)) {

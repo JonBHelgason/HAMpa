@@ -4,7 +4,7 @@ import {
   resolveEmotionDisplay,
 } from '../data/emotionWheel';
 import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
-import { getMondayOfWeek, shiftDateKey, toDateKey } from './dates';
+import { getMondayOfWeek, parseDateKey, shiftDateKey, toDateKey } from './dates';
 
 export type PatternTimeRange = '7d' | '30d' | 'all';
 
@@ -129,7 +129,7 @@ export function computeWeeklyCounts(
   }
 
   for (const r of records) {
-    const d = new Date(`${r.dateKey}T12:00:00`);
+    const d = parseDateKey(r.dateKey);
     if (Number.isNaN(d.getTime())) continue;
     const wk = toDateKey(getMondayOfWeek(d));
     const bucket = buckets.get(wk);
@@ -139,7 +139,7 @@ export function computeWeeklyCounts(
   }
 
   for (const m of moods) {
-    const d = new Date(`${m.dateKey}T12:00:00`);
+    const d = parseDateKey(m.dateKey);
     if (Number.isNaN(d.getTime())) continue;
     const wk = toDateKey(getMondayOfWeek(d));
     const bucket = buckets.get(wk);

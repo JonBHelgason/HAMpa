@@ -160,14 +160,20 @@ export function buildTextExport(input: TextExportInput): string {
           );
           lines.push(`  Hugsunarvillur: ${names.join(', ')}`);
         }
-        for (const p of GUIDING_PROMPTS) {
-          const ans = group.promptAnswers[p.id]?.trim();
-          if (ans) {
-            lines.push(`  ${p.question} ${ans}`);
-          }
+        const efaAns =
+          group.promptAnswers.efa?.trim() || group.promptAnswers.rok?.trim();
+        const ljosAns = group.promptAnswers.ljos?.trim();
+        const balancedAns = group.balancedThought.trim();
+        const efaPrompt = GUIDING_PROMPTS.find((p) => p.id === 'efa');
+        const ljosPrompt = GUIDING_PROMPTS.find((p) => p.id === 'ljos');
+        if (efaAns && efaPrompt) {
+          lines.push(`  ${efaPrompt.question} ${efaAns}`);
         }
-        if (group.balancedThought.trim()) {
-          lines.push(`  Annað ljós / jafnvægari hugsun: ${group.balancedThought.trim()}`);
+        if (ljosAns && ljosPrompt) {
+          lines.push(`  ${ljosPrompt.question} ${ljosAns}`);
+        }
+        if (balancedAns && balancedAns !== ljosAns) {
+          lines.push(`  Annað ljós / jafnvægari hugsun: ${balancedAns}`);
         }
       }
     }
@@ -237,21 +243,35 @@ export async function shareOrDownloadText(
   text: string,
   filename: string,
   title: string,
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const isAbortError = (err: unknown): boolean =>
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (typeof err === 'object' &&
+      err !== null &&
+      'name' in err &&
+      (err as { name?: unknown }).name === 'AbortError');
+
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     const file =
       typeof File !== 'undefined'
         ? new File([text], filename, { type: 'text/plain;charset=utf-8' })
         : null;
     if (file && navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ title, files: [file] });
-      return 'shared';
-    }
-    try {
-      await navigator.share({ title, text });
-      return 'shared';
-    } catch {
-      // fall through to download
+      try {
+        await navigator.share({ title, files: [file] });
+        return 'shared';
+      } catch (err) {
+        if (isAbortError(err)) return 'cancelled';
+        // fall through to download
+      }
+    } else {
+      try {
+        await navigator.share({ title, text });
+        return 'shared';
+      } catch (err) {
+        if (isAbortError(err)) return 'cancelled';
+        // fall through to download
+      }
     }
   }
 

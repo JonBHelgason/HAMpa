@@ -14,7 +14,13 @@ import {
   LEVEL_LABELS,
   MOOD_SCALES,
 } from '../data/defaults';
-import { db, ensureSettings, useAppSettings } from '../db/db';
+import {
+  clearDeletionTombstone,
+  db,
+  ensureSettings,
+  recordDeletion,
+  useAppSettings,
+} from '../db/db';
 import { scheduleAutoSync } from '../db/githubSync';
 import type { DiaryEntry, DiaryHabitCheck, LevelRating } from '../db/schema';
 import {
@@ -116,14 +122,17 @@ function DiaryDayEditor({
   const writeEntryNow = useCallback(async (candidate: DiaryEntry) => {
     if (isDiaryEntryEmpty(candidate)) {
       if (persistedRef.current) {
-        await db.diaryEntries.delete(candidate.dateKey);
+        await recordDeletion('diaryEntries', candidate.dateKey, db);
         persistedRef.current = false;
         scheduleAutoSync(db);
       }
       return;
     }
     setSaveState('saving');
-    await db.diaryEntries.put(candidate);
+    await db.transaction('rw', db.diaryEntries, db.tombstones, async () => {
+      await db.diaryEntries.put(candidate);
+      await clearDeletionTombstone('diaryEntries', candidate.dateKey, db);
+    });
     persistedRef.current = true;
     setSaveState('saved');
     scheduleAutoSync(db);
@@ -151,13 +160,26 @@ function DiaryDayEditor({
 
   useEffect(() => {
     return () => {
+      const hadPending = timerRef.current !== null;
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      if (!hadPending) return;
       const latest = latestRef.current;
-      if (!isDiaryEntryEmpty(latest)) {
-        void db.diaryEntries.put(latest);
+      if (isDiaryEntryEmpty(latest)) {
+        if (persistedRef.current) {
+          void recordDeletion('diaryEntries', latest.dateKey, db).then(() =>
+            scheduleAutoSync(db),
+          );
+        }
+      } else {
+        void db
+          .transaction('rw', db.diaryEntries, db.tombstones, async () => {
+            await db.diaryEntries.put(latest);
+            await clearDeletionTombstone('diaryEntries', latest.dateKey, db);
+          })
+          .then(() => scheduleAutoSync(db));
       }
     };
   }, []);

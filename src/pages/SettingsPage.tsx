@@ -34,6 +34,7 @@ import {
 import {
   db,
   ensureSettings,
+  getHiddenDefaultTagsSet,
   getVisibleTags,
   useAppSettings,
   useHealthCache,
@@ -44,9 +45,11 @@ import {
   DEFAULT_GITHUB_REPO,
   isGitHubSyncConfigured,
   pushHealthConfig,
+  scheduleAutoSync,
   syncAllWithGitHub,
 } from '../db/githubSync';
 import type {
+  AppSettings,
   HampaBackupV1,
   RemoteHealthConfig,
   ThemePreference,
@@ -72,11 +75,11 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [newTag, setNewTag] = useState('');
   const [newTagGroup, setNewTagGroup] = useState<TagGroupId>('tema');
   const [newHabit, setNewHabit] = useState('');
+  const [habitDrafts, setHabitDrafts] = useState<Record<string, string>>({});
 
   // GitHub sync fields
   const [ghOwner, setGhOwner] = useState(DEFAULT_GITHUB_OWNER);
   const [ghRepo, setGhRepo] = useState(DEFAULT_GITHUB_REPO);
-  const [ghBranch, setGhBranch] = useState(DEFAULT_GITHUB_BRANCH);
   const [ghToken, setGhToken] = useState('');
   const [autoSync, setAutoSync] = useState(true);
   const [ghLoaded, setGhLoaded] = useState(false);
@@ -109,7 +112,6 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         if (!ghLoaded) {
           setGhOwner(s.github?.owner || DEFAULT_GITHUB_OWNER);
           setGhRepo(s.github?.repo || DEFAULT_GITHUB_REPO);
-          setGhBranch(s.github?.branch || DEFAULT_GITHUB_BRANCH);
           setGhToken(s.github?.token ?? '');
           setAutoSync(s.github?.autoSync ?? true);
           setGhLoaded(true);
@@ -118,9 +120,18 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       .catch(() => {});
   }, [ghLoaded]);
 
+  const saveSettingsAndSync = async (next: AppSettings) => {
+    await db.settings.put({
+      ...next,
+      id: 'main',
+      updatedAt: new Date().toISOString(),
+    });
+    scheduleAutoSync(db);
+  };
+
   const handleThemeChange = async (theme: ThemePreference) => {
     const current = await ensureSettings();
-    await db.settings.put({ ...current, theme });
+    await saveSettingsAndSync({ ...current, theme });
     applyTheme(theme);
   };
 
@@ -132,17 +143,25 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       (d) => d.toLowerCase() === trimmed.toLowerCase(),
     );
     const gCustom = current.groupedCustomTags ?? createEmptyTagGroups();
+    const gHidden = current.groupedHiddenTags ?? createEmptyTagGroups();
     const nextGroupItems = gCustom[newTagGroup].some(
       (t) => t.toLowerCase() === trimmed.toLowerCase(),
     )
       ? gCustom[newTagGroup]
       : [...gCustom[newTagGroup], trimmed];
 
-    await db.settings.put({
+    await saveSettingsAndSync({
       ...current,
       hiddenDefaultTags: matchedDefault
         ? current.hiddenDefaultTags.filter((h) => h !== matchedDefault)
         : current.hiddenDefaultTags,
+      groupedHiddenTags: matchedDefault
+        ? {
+            tema: gHidden.tema.filter((h) => h !== matchedDefault),
+            folk: gHidden.folk.filter((h) => h !== matchedDefault),
+            stadur: gHidden.stadur.filter((h) => h !== matchedDefault),
+          }
+        : current.groupedHiddenTags,
       customTags: current.customTags.some(
         (c) => c.toLowerCase() === trimmed.toLowerCase(),
       )
@@ -159,21 +178,34 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const handleHideOrDeleteTag = async (tag: string) => {
     const current = await ensureSettings();
     const gCustom = current.groupedCustomTags ?? createEmptyTagGroups();
+    const gHidden = current.groupedHiddenTags ?? createEmptyTagGroups();
     const cleanedGroups = {
       tema: gCustom.tema.filter((t) => t !== tag),
       folk: gCustom.folk.filter((t) => t !== tag),
       stadur: gCustom.stadur.filter((t) => t !== tag),
     };
     if (DEFAULT_TAGS.includes(tag)) {
-      await db.settings.put({
+      const nextGroupedHidden = {
+        tema: TAG_GROUPS.find((g) => g.id === 'tema')?.items.includes(tag) && !gHidden.tema.includes(tag)
+          ? [...gHidden.tema, tag]
+          : gHidden.tema,
+        folk: TAG_GROUPS.find((g) => g.id === 'folk')?.items.includes(tag) && !gHidden.folk.includes(tag)
+          ? [...gHidden.folk, tag]
+          : gHidden.folk,
+        stadur: TAG_GROUPS.find((g) => g.id === 'stadur')?.items.includes(tag) && !gHidden.stadur.includes(tag)
+          ? [...gHidden.stadur, tag]
+          : gHidden.stadur,
+      };
+      await saveSettingsAndSync({
         ...current,
         hiddenDefaultTags: current.hiddenDefaultTags.includes(tag)
           ? current.hiddenDefaultTags
           : [...current.hiddenDefaultTags, tag],
         groupedCustomTags: cleanedGroups,
+        groupedHiddenTags: nextGroupedHidden,
       });
     } else {
-      await db.settings.put({
+      await saveSettingsAndSync({
         ...current,
         customTags: current.customTags.filter((t) => t !== tag),
         groupedCustomTags: cleanedGroups,
@@ -183,9 +215,15 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const handleRestoreDefaultTag = async (tag: string) => {
     const current = await ensureSettings();
-    await db.settings.put({
+    const gHidden = current.groupedHiddenTags ?? createEmptyTagGroups();
+    await saveSettingsAndSync({
       ...current,
       hiddenDefaultTags: current.hiddenDefaultTags.filter((t) => t !== tag),
+      groupedHiddenTags: {
+        tema: gHidden.tema.filter((t) => t !== tag),
+        folk: gHidden.folk.filter((t) => t !== tag),
+        stadur: gHidden.stadur.filter((t) => t !== tag),
+      },
     });
   };
 
@@ -193,7 +231,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     const trimmed = newHabit.trim();
     if (!trimmed) return;
     const current = await ensureSettings();
-    await db.settings.put({
+    await saveSettingsAndSync({
       ...current,
       eveningHabits: [
         ...current.eveningHabits,
@@ -205,18 +243,32 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
   const handleRemoveHabit = async (habitId: string) => {
     const current = await ensureSettings();
-    await db.settings.put({
+    await saveSettingsAndSync({
       ...current,
       eveningHabits: current.eveningHabits.filter((h) => h.id !== habitId),
     });
+    setHabitDrafts((prev) => {
+      const next = { ...prev };
+      delete next[habitId];
+      return next;
+    });
   };
 
-  const handleRenameHabit = async (habitId: string, label: string) => {
+  const handleCommitHabitRename = async (habitId: string, label: string) => {
+    const trimmed = label.trim();
+    setHabitDrafts((prev) => {
+      const next = { ...prev };
+      delete next[habitId];
+      return next;
+    });
+    if (!trimmed) return;
     const current = await ensureSettings();
-    await db.settings.put({
+    const existing = current.eveningHabits.find((h) => h.id === habitId);
+    if (!existing || existing.label === trimmed) return;
+    await saveSettingsAndSync({
       ...current,
       eveningHabits: current.eveningHabits.map((h) =>
-        h.id === habitId ? { ...h, label } : h,
+        h.id === habitId ? { ...h, label: trimmed } : h,
       ),
     });
   };
@@ -238,7 +290,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       return;
     }
 
-    await db.settings.put({
+    await saveSettingsAndSync({
       ...current,
       eveningHabits: [...current.eveningHabits, ...additions],
     });
@@ -255,7 +307,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       github: {
         owner: ghOwner.trim() || DEFAULT_GITHUB_OWNER,
         repo: ghRepo.trim() || DEFAULT_GITHUB_REPO,
-        branch: ghBranch.trim() || DEFAULT_GITHUB_BRANCH,
+        branch: current.github?.branch || DEFAULT_GITHUB_BRANCH,
         token: ghToken.trim(),
         autoSync,
         lastSyncedAt: current.github?.lastSyncedAt,
@@ -281,7 +333,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         github: {
           owner: ghOwner.trim() || DEFAULT_GITHUB_OWNER,
           repo: ghRepo.trim() || DEFAULT_GITHUB_REPO,
-          branch: ghBranch.trim() || DEFAULT_GITHUB_BRANCH,
+          branch: current.github?.branch || DEFAULT_GITHUB_BRANCH,
           token: ghToken.trim(),
           autoSync,
           lastSyncedAt: current.github?.lastSyncedAt,
@@ -418,6 +470,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   };
 
   const visibleTags = getVisibleTags(settings);
+  const hiddenDefaultTags = Array.from(getHiddenDefaultTagsSet(settings));
   const digestEmail = cache.config?.email;
 
   return (
@@ -720,13 +773,13 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           ))}
         </div>
 
-        {settings.hiddenDefaultTags.length > 0 && (
+        {hiddenDefaultTags.length > 0 && (
           <div className="space-y-1.5 rounded-xl bg-[var(--bg-page)] p-3">
             <p className="text-[11px] font-medium text-[var(--text-secondary)]">
               Falin sjálfgefin merki:
             </p>
             <div className="flex flex-wrap gap-1.5">
-              {settings.hiddenDefaultTags.map((tag) => (
+              {hiddenDefaultTags.map((tag) => (
                 <button
                   key={tag}
                   type="button"
@@ -796,10 +849,25 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               <div key={habit.id} className="flex items-center gap-2">
                 <input
                   type="text"
-                  value={habit.label}
+                  value={habitDrafts[habit.id] ?? habit.label}
                   onChange={(e) =>
-                    void handleRenameHabit(habit.id, e.target.value)
+                    setHabitDrafts((prev) => ({
+                      ...prev,
+                      [habit.id]: e.target.value,
+                    }))
                   }
+                  onBlur={() => {
+                    const draft = habitDrafts[habit.id];
+                    if (draft !== undefined) {
+                      void handleCommitHabitRename(habit.id, draft);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      (e.currentTarget as HTMLInputElement).blur();
+                    }
+                  }}
                   aria-label={`Heiti venju ${habit.label}`}
                   className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                 />

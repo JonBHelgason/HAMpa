@@ -72,6 +72,7 @@ input[type="range"].hampa-slider {
   border-radius: 9999px;
   background: var(--bg-subtle);
   outline: none;
+  touch-action: none;
 }
 
 input[type="range"].hampa-slider::-webkit-slider-thumb {

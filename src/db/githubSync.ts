@@ -46,12 +46,17 @@ export function base64ToUtf8(base64: string): string {
 interface GitHubFileResponse {
   content: string;
   sha: string;
+  size?: number;
   encoding?: string;
 }
 
 export interface GitHubFileResult {
   content: string;
   sha: string;
+}
+
+export interface GetGitHubFileOptions {
+  raw?: boolean;
 }
 
 export class GitHubApiError extends Error {
@@ -63,6 +68,15 @@ export class GitHubApiError extends Error {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 15_000;
+
+function createTimeoutSignal(): AbortSignal | undefined {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  }
+  return undefined;
+}
+
 function contentsUrl(gh: GitHubSyncSettings, path: string): string {
   const cleanOwner = encodeURIComponent(gh.owner.trim());
   const cleanRepo = encodeURIComponent(gh.repo.trim());
@@ -70,38 +84,82 @@ function contentsUrl(gh: GitHubSyncSettings, path: string): string {
   return `https://api.github.com/repos/${cleanOwner}/${cleanRepo}/contents/${cleanPath}`;
 }
 
-function githubHeaders(token: string): HeadersInit {
+function githubHeaders(token: string, accept = 'application/vnd.github+json'): HeadersInit {
   return {
     Authorization: `Bearer ${token.trim()}`,
-    Accept: 'application/vnd.github+json',
+    Accept: accept,
     'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28',
   };
+}
+
+function formatReadError(status: number, path: string, errText: string): string {
+  const lower = errText.toLowerCase();
+  if (status === 403 && lower.includes('too_large')) {
+    return `Skráin ${path} er of stór fyrir GitHub Contents API (>1 MB).`;
+  }
+  if (status === 403 && lower.includes('rate limit')) {
+    return 'GitHub API takmörkun (rate limit) náðist. Reyndu aftur síðar.';
+  }
+  if (status === 401 || status === 403) {
+    return 'GitHub-lykill (PAT) virðist ógildur eða vantar aðgang (Contents: Read and write).';
+  }
+  return `GitHub-villa (${status}) við að lesa ${path}: ${errText.slice(0, 140)}`;
+}
+
+async function fetchRawGitHubFile(
+  gh: GitHubSyncSettings,
+  path: string,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  const ref = encodeURIComponent(gh.branch.trim() || DEFAULT_GITHUB_BRANCH);
+  const res = await fetchImpl(`${contentsUrl(gh, path)}?ref=${ref}`, {
+    method: 'GET',
+    headers: githubHeaders(gh.token, 'application/vnd.github.raw+json'),
+    cache: 'no-store',
+    signal: createTimeoutSignal(),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new GitHubApiError(res.status, formatReadError(res.status, path, errText));
+  }
+  return res.text();
 }
 
 export async function getGitHubFile(
   gh: GitHubSyncSettings,
   path: string,
   fetchImpl: typeof fetch = fetch,
+  options: GetGitHubFileOptions = {},
 ): Promise<GitHubFileResult | null> {
   const ref = encodeURIComponent(gh.branch.trim() || DEFAULT_GITHUB_BRANCH);
+  const accept = options.raw
+    ? 'application/vnd.github.raw+json'
+    : 'application/vnd.github+json';
   const res = await fetchImpl(`${contentsUrl(gh, path)}?ref=${ref}`, {
     method: 'GET',
-    headers: githubHeaders(gh.token),
+    headers: githubHeaders(gh.token, accept),
+    cache: 'no-store',
+    signal: createTimeoutSignal(),
   });
   if (res.status === 404) {
     return null;
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new GitHubApiError(
-      res.status,
-      res.status === 401 || res.status === 403
-        ? 'GitHub-lykill (PAT) virðist ógildur eða vantar aðgang (Contents: Read and write).'
-        : `GitHub-villa (${res.status}) við að lesa ${path}: ${errText.slice(0, 140)}`,
-    );
+    throw new GitHubApiError(res.status, formatReadError(res.status, path, errText));
+  }
+  if (options.raw) {
+    return { content: await res.text(), sha: '' };
   }
   const json = (await res.json()) as GitHubFileResponse;
+  const needsRawFallback =
+    (json.encoding !== undefined && json.encoding !== 'base64') ||
+    (typeof json.size === 'number' && json.size > 0 && !json.content);
+  if (needsRawFallback) {
+    const rawText = await fetchRawGitHubFile(gh, path, fetchImpl);
+    return { content: rawText, sha: json.sha };
+  }
   const decoded = base64ToUtf8(json.content ?? '');
   return { content: decoded, sha: json.sha };
 }
@@ -127,6 +185,8 @@ export async function putGitHubFile(
     method: 'PUT',
     headers: githubHeaders(gh.token),
     body: JSON.stringify(body),
+    cache: 'no-store',
+    signal: createTimeoutSignal(),
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -164,9 +224,9 @@ export async function pullAllHealthData(
 
   const [garminFile, weightsFile, summariesFile, configFile, storyFile] =
     await Promise.all([
-      getGitHubFile(gh, 'data/garmin.json', fetchImpl),
+      getGitHubFile(gh, 'data/garmin.json', fetchImpl, { raw: true }),
       getGitHubFile(gh, 'data/weights.json', fetchImpl),
-      getGitHubFile(gh, 'data/summaries.json', fetchImpl),
+      getGitHubFile(gh, 'data/summaries.json', fetchImpl, { raw: true }),
       getGitHubFile(gh, 'data/config.json', fetchImpl),
       getGitHubFile(gh, 'docs/saga-min.md', fetchImpl),
     ]);
@@ -195,9 +255,79 @@ export async function pullAllHealthData(
   return next;
 }
 
-export async function pushHampaData(
+export async function pullHampaData(
   database: HampaDB = db,
   fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  const settings = await database.settings.get('main');
+  if (!isGitHubSyncConfigured(settings) || !settings?.github) {
+    throw new Error('GitHub-samstilling er ekki stillt.');
+  }
+  const gh = settings.github;
+  const remoteFile = await getGitHubFile(gh, 'data/hampa.json', fetchImpl);
+  if (!remoteFile) {
+    return false;
+  }
+  const parsed = parseAndValidateBackup(remoteFile.content);
+  if (!parsed.ok) {
+    throw new Error(
+      `Gat ekki lesið fjarlægt afrit (data/hampa.json): ${parsed.error}`,
+    );
+  }
+  await restoreBackup(database, parsed.backup, 'merge');
+  return true;
+}
+
+const DIRTY_STORAGE_KEY = 'hampa-sync-dirty';
+
+export function markLocalDirty(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DIRTY_STORAGE_KEY, '1');
+    }
+  } catch {
+    // ignore storage quota/privacy errors
+  }
+}
+
+export function clearLocalDirty(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(DIRTY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function hasPendingLocalChanges(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(DIRTY_STORAGE_KEY) === '1';
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+const pushLocks = new WeakMap<
+  HampaDB,
+  { inFlight: Promise<{ syncedAt: string }> | null; queued: boolean }
+>();
+
+function getPushState(database: HampaDB) {
+  let state = pushLocks.get(database);
+  if (!state) {
+    state = { inFlight: null, queued: false };
+    pushLocks.set(database, state);
+  }
+  return state;
+}
+
+async function executePushHampaData(
+  database: HampaDB,
+  fetchImpl: typeof fetch,
 ): Promise<{ syncedAt: string }> {
   const settings = await database.settings.get('main');
   if (!isGitHubSyncConfigured(settings) || !settings?.github) {
@@ -209,9 +339,12 @@ export async function pushHampaData(
     const remoteFile = await getGitHubFile(gh, 'data/hampa.json', fetchImpl);
     if (remoteFile) {
       const parsed = parseAndValidateBackup(remoteFile.content);
-      if (parsed.ok) {
-        await restoreBackup(database, parsed.backup, 'merge');
+      if (!parsed.ok) {
+        throw new Error(
+          `Hætti við samstillingu til að vernda fjarlæg gögn (data/hampa.json): ${parsed.error}`,
+        );
       }
+      await restoreBackup(database, parsed.backup, 'merge');
     }
     const mergedBackup = await exportBackup(database);
     const json = JSON.stringify(mergedBackup, null, 2);
@@ -247,7 +380,37 @@ export async function pushHampaData(
       },
     });
   }
+  if (database === db) {
+    clearLocalDirty();
+  }
   return { syncedAt };
+}
+
+export async function pushHampaData(
+  database: HampaDB = db,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ syncedAt: string }> {
+  const state = getPushState(database);
+  if (state.inFlight) {
+    state.queued = true;
+    return state.inFlight;
+  }
+
+  const run = (async (): Promise<{ syncedAt: string }> => {
+    let result: { syncedAt: string };
+    do {
+      state.queued = false;
+      result = await executePushHampaData(database, fetchImpl);
+    } while (state.queued);
+    return result;
+  })();
+
+  state.inFlight = run;
+  try {
+    return await run;
+  } finally {
+    state.inFlight = null;
+  }
 }
 
 export function mergeWeightEntries(
@@ -268,6 +431,19 @@ export function mergeWeightEntries(
   });
 }
 
+function parseRemoteArrayOrThrow<T>(raw: string, path: string): T[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`Hætti við vistun til að vernda ${path}: ógilt JSON.`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Hætti við vistun til að vernda ${path}: gögn eru ekki listi.`);
+  }
+  return parsed as T[];
+}
+
 export async function pushWeights(
   incomingEntries: WeightEntry[],
   database: HampaDB = db,
@@ -278,19 +454,34 @@ export async function pushWeights(
     throw new Error('GitHub-samstilling er ekki stillt.');
   }
   const gh = settings.github;
-  const remoteFile = await getGitHubFile(gh, 'data/weights.json', fetchImpl);
-  const remoteEntries = remoteFile
-    ? parseJsonSafe<WeightEntry[]>(remoteFile.content, [])
-    : [];
-  const merged = mergeWeightEntries(remoteEntries, incomingEntries);
-  await putGitHubFile(
-    gh,
-    'data/weights.json',
-    JSON.stringify(merged, null, 2),
-    `chore(weights): update (${merged.length} entries)`,
-    remoteFile?.sha,
-    fetchImpl,
-  );
+
+  const attempt = async (): Promise<WeightEntry[]> => {
+    const remoteFile = await getGitHubFile(gh, 'data/weights.json', fetchImpl);
+    const remoteEntries = remoteFile
+      ? parseRemoteArrayOrThrow<WeightEntry>(remoteFile.content, 'data/weights.json')
+      : [];
+    const merged = mergeWeightEntries(remoteEntries, incomingEntries);
+    await putGitHubFile(
+      gh,
+      'data/weights.json',
+      JSON.stringify(merged, null, 2),
+      `chore(weights): update (${merged.length} entries)`,
+      remoteFile?.sha,
+      fetchImpl,
+    );
+    return merged;
+  };
+
+  let merged: WeightEntry[];
+  try {
+    merged = await attempt();
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 409) {
+      merged = await attempt();
+    } else {
+      throw err;
+    }
+  }
 
   const cache = (await database.healthCache.get('main')) ?? getDefaultHealthCache();
   await database.healthCache.put({
@@ -299,6 +490,19 @@ export async function pushWeights(
     weights: merged,
   });
   return merged;
+}
+
+function parseRemoteConfigOrThrow(raw: string): RemoteHealthConfig {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('Hætti við vistun til að vernda data/config.json: ógilt JSON.');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Hætti við vistun til að vernda data/config.json: ógilt snið.');
+  }
+  return parsed as RemoteHealthConfig;
 }
 
 export async function pushHealthConfig(
@@ -311,22 +515,56 @@ export async function pushHealthConfig(
     throw new Error('GitHub-samstilling er ekki stillt.');
   }
   const gh = settings.github;
-  const remoteFile = await getGitHubFile(gh, 'data/config.json', fetchImpl);
-  await putGitHubFile(
-    gh,
-    'data/config.json',
-    JSON.stringify(config, null, 2),
-    'chore(config): update digest preferences',
-    remoteFile?.sha,
-    fetchImpl,
-  );
+
+  const attempt = async (): Promise<RemoteHealthConfig> => {
+    const remoteFile = await getGitHubFile(gh, 'data/config.json', fetchImpl);
+    const remoteConfig =
+      remoteFile && remoteFile.content.trim().length > 0
+        ? parseRemoteConfigOrThrow(remoteFile.content)
+        : undefined;
+    const mergedConfig: RemoteHealthConfig = {
+      ...remoteConfig,
+      ...config,
+      email: {
+        ...remoteConfig?.email,
+        ...config.email,
+        recipient:
+          config.email.recipient || remoteConfig?.email?.recipient || '',
+      },
+      milestones:
+        config.milestones.length > 0
+          ? config.milestones
+          : (remoteConfig?.milestones ?? []),
+    };
+    await putGitHubFile(
+      gh,
+      'data/config.json',
+      JSON.stringify(mergedConfig, null, 2),
+      'chore(config): update digest preferences',
+      remoteFile?.sha,
+      fetchImpl,
+    );
+    return mergedConfig;
+  };
+
+  let mergedConfig: RemoteHealthConfig;
+  try {
+    mergedConfig = await attempt();
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 409) {
+      mergedConfig = await attempt();
+    } else {
+      throw err;
+    }
+  }
+
   const cache = (await database.healthCache.get('main')) ?? getDefaultHealthCache();
   await database.healthCache.put({
     ...cache,
     updatedAt: new Date().toISOString(),
-    config,
+    config: mergedConfig,
   });
-  return config;
+  return mergedConfig;
 }
 
 export async function pushStoryMarkdown(
@@ -374,13 +612,50 @@ export async function syncAllWithGitHub(
   return { syncedAt, cache };
 }
 
-function parseLocaleNumber(raw: string | undefined): number | undefined {
+export function parseLocaleNumber(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const cleaned = raw.trim().replace(/\u00a0/g, '').replace(/,/g, '.');
+  let cleaned = raw.trim().replace(/[\u00a0\s]/g, '');
   if (!cleaned) return undefined;
-  // Handle thousands separator if multiple dots exist, e.g. 1.234.5
+
+  const hasComma = cleaned.includes(',');
+  const hasDot = cleaned.includes('.');
+
+  if (hasComma && hasDot) {
+    // Whichever separator appears last is the decimal separator.
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      // European: 1.234,5 -> 1234.5
+      cleaned = cleaned.replace(/\./g, '').replace(/,/g, '.');
+    } else {
+      // US/UK: -3,100.4 -> -3100.4
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    // Single comma with 1-2 trailing digits (or non-thousand pattern) -> decimal
+    if (/^-?\d+,\d{1,2}$/.test(cleaned) || cleaned.split(',').length === 2) {
+      cleaned = cleaned.replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasDot) {
+    const parts = cleaned.split('.');
+    if (parts.length > 2) {
+      // Multiple dots: thousands separators, e.g. 1.234.567
+      cleaned = parts.join('');
+    }
+  }
+
   const num = Number(cleaned);
   return Number.isFinite(num) ? num : undefined;
+}
+
+function isValidCalendarDate(yyyy: number, mm: number, dd: number): boolean {
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return false;
+  const check = new Date(yyyy, mm - 1, dd, 12, 0, 0, 0);
+  return (
+    check.getFullYear() === yyyy &&
+    check.getMonth() === mm - 1 &&
+    check.getDate() === dd
+  );
 }
 
 /**
@@ -401,6 +676,7 @@ export function parseHealthManagerProCsv(rawCsv: string): WeightEntry[] {
     const dateMatch = cols[0].trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (!dateMatch) continue;
     const [, dd, mm, yyyy] = dateMatch;
+    if (!isValidCalendarDate(Number(yyyy), Number(mm), Number(dd))) continue;
     const dateKey = `${yyyy}-${mm}-${dd}`;
 
     const timeRaw = (cols[1] ?? '').trim();
@@ -437,6 +713,9 @@ export function parseHealthManagerProCsv(rawCsv: string): WeightEntry[] {
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function scheduleAutoSync(database: HampaDB = db): void {
+  if (database === db) {
+    markLocalDirty();
+  }
   if (typeof window === 'undefined') return;
   if (autoSyncTimer) {
     clearTimeout(autoSyncTimer);

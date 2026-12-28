@@ -22,7 +22,6 @@ interface EmotionWheelPickerProps {
   onToggleEmotion: (emotionId: string) => void;
   onChangeIntensity: (itemId: string, intensity: number) => void;
   onRemoveEmotion: (itemId: string) => void;
-  intensityLabel?: string;
 }
 
 type PickerMode = 'ring' | 'quad' | 'list';
@@ -31,7 +30,6 @@ interface StageItem {
   key: string;
   label: string;
   color: string;
-  darkFill: string;
   kind: 'base' | 'mid' | 'outer';
   selected?: boolean;
   onClick: () => void;
@@ -82,7 +80,6 @@ function RadialEmotionStage({
           key: c.id,
           label: c.label,
           color: c.wheelFill,
-          darkFill: c.darkFill,
           kind: 'base' as const,
           selected: selectedSet.has(c.id),
           onClick: () => {
@@ -111,7 +108,6 @@ function RadialEmotionStage({
             key: core.id,
             label: core.label,
             color: core.wheelFill,
-            darkFill: core.darkFill,
             kind: 'base' as const,
             selected: selectedSet.has(core.id),
             onClick: () => onToggleEmotion(core.id),
@@ -120,7 +116,6 @@ function RadialEmotionStage({
             key: m.id,
             label: m.label,
             color: core.wheelFill,
-            darkFill: core.darkFill,
             kind: 'mid' as const,
             selected: selectedSet.has(m.id),
             onClick: () => setMiddleId(m.id),
@@ -148,7 +143,6 @@ function RadialEmotionStage({
           key: mid.id,
           label: mid.label,
           color: core.wheelFill,
-          darkFill: core.darkFill,
           kind: 'mid' as const,
           selected: selectedSet.has(mid.id),
           onClick: () => onToggleEmotion(mid.id),
@@ -157,7 +151,6 @@ function RadialEmotionStage({
           key: o.id,
           label: o.label,
           color: core.wheelFill,
-          darkFill: core.darkFill,
           kind: 'outer' as const,
           selected: selectedSet.has(o.id),
           onClick: () => onToggleEmotion(o.id),
@@ -327,7 +320,6 @@ export function EmotionWheelPicker({
   onToggleEmotion,
   onChangeIntensity,
   onRemoveEmotion,
-  intensityLabel = 'Styrkur',
 }: EmotionWheelPickerProps) {
   const [mode, setMode] = useState<PickerMode>('ring');
   const [query, setQuery] = useState('');
@@ -631,7 +623,7 @@ export function EmotionWheelPicker({
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="w-12 text-xs text-[var(--text-secondary)]">
-                    {intensityLabel}
+                    Styrkur
                   </span>
                   <input
                     type="range"
@@ -639,11 +631,14 @@ export function EmotionWheelPicker({
                     max={10}
                     step={1}
                     value={value}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onTouchMove={(e) => e.stopPropagation()}
                     onChange={(e) =>
                       onChangeIntensity(item.id, Number(e.target.value))
                     }
                     className="hampa-slider flex-1"
-                    aria-label={`${intensityLabel} fyrir ${display.label}`}
+                    aria-label={`Styrkur fyrir ${display.label}`}
                   />
                 </div>
               </div>

@@ -26,17 +26,7 @@ import type {
   ThoughtRecord,
 } from './schema';
 
-export interface LegacyBackupSummary {
-  exportedAt: string;
-  thoughtRecordsCount: number;
-  quickMoodsCount: number;
-  diaryEntriesCount: number;
-  sourceLabel?: string;
-}
-
-export type LegacyConvertResult =
-  | { ok: true; backup: HampaBackupV1; summary: LegacyBackupSummary }
-  | { ok: false; error: string };
+import type { ParseBackupResult } from './backup';
 
 interface LegacySituation {
   id?: unknown;
@@ -174,11 +164,6 @@ function parseLegacyTimestamp(timeValue: unknown): {
 
   const fallback = new Date();
   return { dateKey: toDateKey(fallback), iso: fallback.toISOString() };
-}
-
-function detectIntensityScaleFactor(_records: LegacyRecord[]): number {
-  void _records;
-  return 1;
 }
 
 function resolveEmotionId(
@@ -438,7 +423,7 @@ export function isLegacyHugsanaskraBackup(parsed: unknown): boolean {
 
 export function convertLegacyBackup(
   parsed: Record<string, unknown>,
-): LegacyConvertResult {
+): ParseBackupResult {
   const rawRecords = Array.isArray(parsed.records)
     ? parsed.records.filter(isObjectRecord)
     : null;
@@ -451,7 +436,6 @@ export function convertLegacyBackup(
 
   const exportedAt =
     asTrimmedString(parsed.exported) || new Date().toISOString();
-  const scaleFactor = detectIntensityScaleFactor(rawRecords as LegacyRecord[]);
 
   const thoughtRecords: ThoughtRecord[] = [];
   const quickMoods: QuickMoodEntry[] = [];
@@ -473,7 +457,7 @@ export function convertLegacyBackup(
           return {
             id: createId(),
             emotionId: resolveEmotionId(word, contextCores),
-            intensity: normalizeIntensityTo10(s * scaleFactor),
+            intensity: normalizeIntensityTo10(s),
           };
         })
         .filter((e): e is QuickMoodEmotion => e !== null);
@@ -512,9 +496,9 @@ export function convertLegacyBackup(
       emotions.push({
         id: entryId,
         emotionId,
-        intensityBefore: normalizeIntensityTo10(s * scaleFactor),
+        intensityBefore: normalizeIntensityTo10(s),
         ...(s2 !== undefined
-          ? { intensityAfter: normalizeIntensityTo10(s2 * scaleFactor) }
+          ? { intensityAfter: normalizeIntensityTo10(s2) }
           : {}),
       });
 
