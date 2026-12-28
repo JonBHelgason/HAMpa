@@ -1,4 +1,4 @@
-import type { TagGroupMap } from '../db/schema';
+import type { HabitAutoRule, TagGroupMap } from '../db/schema';
 
 export type TagGroupId = keyof TagGroupMap;
 
@@ -55,6 +55,7 @@ export function flattenTagGroups(groups?: TagGroupMap): string[] {
 export interface DefaultHabitTemplate {
   id: string;
   label: string;
+  autoRule?: HabitAutoRule;
 }
 
 export const DEFAULT_EVENING_HABITS: DefaultHabitTemplate[] = [
@@ -94,6 +95,16 @@ export const LEVEL_LABELS: Record<'litid' | 'midlungs' | 'mikid', string> = {
 };
 
 export const RECOMMENDED_HEALTH_HABITS: DefaultHabitTemplate[] = [
+  {
+    id: 'habit-steps-8k',
+    label: '8.000+ skref',
+    autoRule: { metric: 'steps', minValue: 8000 },
+  },
+  {
+    id: 'habit-sleep-7h',
+    label: '7+ klst. svefn',
+    autoRule: { metric: 'sleep_hrs', minValue: 7 },
+  },
   { id: 'habit-lyf-dvit', label: 'Lyf og D-vítamín' },
   { id: 'habit-utivera', label: 'Útivera / hreyfing' },
   { id: 'habit-kvoldrutina', label: 'Lagði símann frá mér í tæka tíð' },

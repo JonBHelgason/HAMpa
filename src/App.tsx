@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BottomNav, type NavTab } from './components/layout/BottomNav';
+import { QuickAddSheet } from './components/ui/QuickAddSheet';
 import { db, ensureSettings, useAppSettings } from './db/db';
 import {
   hasPendingLocalChanges,
@@ -13,9 +14,8 @@ import { applyTheme } from './domain/theme';
 import { CalendarPage, type CalendarViewState } from './pages/CalendarPage';
 import { DayViewPage } from './pages/DayViewPage';
 import { DiaryPage } from './pages/DiaryPage';
-import { HealthPage } from './pages/HealthPage';
 import { HomePage } from './pages/HomePage';
-import { PatternsPage } from './pages/PatternsPage';
+import { InsightsPage, type InsightsSubTab } from './pages/InsightsPage';
 import { QuickMoodPage } from './pages/QuickMoodPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ThoughtRecordDetailPage } from './pages/ThoughtRecordDetailPage';
@@ -23,10 +23,9 @@ import { ThoughtRecordPage } from './pages/ThoughtRecordPage';
 
 type RouteState =
   | { view: 'home' }
-  | { view: 'health' }
   | { view: 'calendar' }
+  | { view: 'insights'; subTab?: InsightsSubTab }
   | { view: 'diary'; dateKey: string; section?: 'morning' | 'evening' }
-  | { view: 'patterns' }
   | { view: 'day'; dateKey: string; returnTo: RouteState }
   | { view: 'record-detail'; recordId: string; returnTo: RouteState }
   | { view: 'settings'; returnTo: RouteState }
@@ -48,14 +47,11 @@ type RouteState =
     };
 
 function getActiveTab(route: RouteState): NavTab {
-  if (
-    route.view === 'home' ||
-    route.view === 'health' ||
-    route.view === 'calendar' ||
-    route.view === 'diary' ||
-    route.view === 'patterns'
-  ) {
+  if (route.view === 'home' || route.view === 'calendar' || route.view === 'insights') {
     return route.view;
+  }
+  if (route.view === 'diary') {
+    return 'calendar';
   }
   return getActiveTab(route.returnTo);
 }
@@ -63,6 +59,11 @@ function getActiveTab(route: RouteState): NavTab {
 export function App() {
   const [route, setRoute] = useState<RouteState>({ view: 'home' });
   const [instanceSeq, setInstanceSeq] = useState(1);
+  const [quickAddState, setQuickAddState] = useState<{
+    open: boolean;
+    mode: 'menu' | 'memory';
+  }>({ open: false, mode: 'menu' });
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [calendarState, setCalendarState] = useState<CalendarViewState>(() => {
     const today = toDateKey();
     return {
@@ -73,6 +74,13 @@ export function App() {
   });
 
   const settings = useAppSettings();
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 2400);
+  };
 
   useEffect(() => {
     ensureSettings()
@@ -183,8 +191,8 @@ export function App() {
 
   const handleSelectTab = (tab: NavTab) => {
     window.scrollTo({ top: 0 });
-    if (tab === 'diary') {
-      setRoute({ view: 'diary', dateKey: toDateKey() });
+    if (tab === 'insights') {
+      setRoute({ view: 'insights', subTab: 'health' });
     } else {
       setRoute({ view: tab });
     }
@@ -193,28 +201,46 @@ export function App() {
   const activeTab = getActiveTab(route);
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-page)] text-[var(--text-primary)]">
+    <div
+      className={`min-h-dvh bg-[var(--bg-page)] text-[var(--text-primary)] ${
+        settings.privacyBlur ? 'privacy-active' : ''
+      }`}
+    >
+      {toastMsg && (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-x-4 top-4 z-[60] flex justify-center"
+        >
+          <div className="rounded-full bg-[var(--text-primary)] px-4 py-2 text-xs font-semibold text-[var(--bg-surface)] shadow-lg">
+            {toastMsg}
+          </div>
+        </div>
+      )}
+
       <main>
         {route.view === 'home' && (
           <HomePage
-            onNewThoughtRecord={() => openNewThoughtRecord()}
             onOpenThoughtRecordDetail={openThoughtRecordDetail}
             onOpenThoughtRecordEdit={(id, col) =>
               openExistingThoughtRecordEdit(id, col, col === 4)
             }
-            onNewQuickMood={() => openNewQuickMood()}
             onOpenQuickMood={openExistingQuickMood}
             onOpenDayView={openDayView}
+            onOpenCalendar={() => setRoute({ view: 'calendar' })}
             onOpenSettings={() =>
               setRoute({ view: 'settings', returnTo: route })
             }
           />
         )}
 
-        {route.view === 'health' && (
-          <HealthPage
+        {route.view === 'insights' && (
+          <InsightsPage
+            initialSubTab={route.subTab}
             onOpenSettings={() =>
               setRoute({ view: 'settings', returnTo: route })
+            }
+            onOpenAddMemory={() =>
+              setQuickAddState({ open: true, mode: 'memory' })
             }
           />
         )}
@@ -266,8 +292,6 @@ export function App() {
           />
         )}
 
-        {route.view === 'patterns' && <PatternsPage />}
-
         {route.view === 'settings' && (
           <SettingsPage onBack={() => setRoute(route.returnTo)} />
         )}
@@ -296,7 +320,20 @@ export function App() {
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+      <BottomNav
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        onOpenQuickAdd={() => setQuickAddState({ open: true, mode: 'menu' })}
+      />
+
+      <QuickAddSheet
+        open={quickAddState.open}
+        initialMode={quickAddState.mode}
+        onClose={() => setQuickAddState({ open: false, mode: 'menu' })}
+        onNewQuickMood={() => openNewQuickMood()}
+        onNewThoughtRecord={() => openNewThoughtRecord()}
+        onMemorySaved={showToast}
+      />
     </div>
   );
 }

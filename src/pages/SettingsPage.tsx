@@ -1,8 +1,10 @@
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Cloud,
   Download,
+  Eye,
   FileText,
   Mail,
   Monitor,
@@ -68,10 +70,13 @@ interface SettingsPageProps {
   onBack: () => void;
 }
 
+type SettingsSectionId = 'appearance' | 'tags-habits' | 'sync' | 'export';
+
 export function SettingsPage({ onBack }: SettingsPageProps) {
   const settings = useAppSettings();
   const cache = useHealthCache();
 
+  const [openSection, setOpenSection] = useState<SettingsSectionId | null>('appearance');
   const [newTag, setNewTag] = useState('');
   const [newTagGroup, setNewTagGroup] = useState<TagGroupId>('tema');
   const [newHabit, setNewHabit] = useState('');
@@ -509,452 +514,613 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
         </div>
       )}
 
-      {/* GitHub Sync */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
-              <Cloud className="h-4 w-4 text-[var(--accent)]" />
-              <span>GitHub-samstilling (heilsugogn)</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Tengir HAMpa beint við einka-repo þitt á GitHub með Fine-grained
-              lykli (PAT) sem hefur <strong>Contents: Read and write</strong>{' '}
-              eingöngu á `heilsugogn`. Lykillinn er geymdur bara á þessu tæki.
-            </p>
-          </div>
-          {isGitHubSyncConfigured(settings) && (
-            <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-              Tengt
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <label htmlFor="gh-owner" className="block text-[11px] font-medium text-[var(--text-secondary)]">
-              Notandi (owner)
-            </label>
-            <input
-              id="gh-owner"
-              type="text"
-              value={ghOwner}
-              onChange={(e) => setGhOwner(e.target.value)}
-              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="gh-repo" className="block text-[11px] font-medium text-[var(--text-secondary)]">
-              Repo
-            </label>
-            <input
-              id="gh-repo"
-              type="text"
-              value={ghRepo}
-              onChange={(e) => setGhRepo(e.target.value)}
-              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <label htmlFor="gh-token" className="block text-[11px] font-medium text-[var(--text-secondary)]">
-            GitHub Fine-grained Token (PAT)
-          </label>
-          <input
-            id="gh-token"
-            type="password"
-            value={ghToken}
-            onChange={(e) => setGhToken(e.target.value)}
-            placeholder="github_pat_..."
-            className="min-h-[42px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-          />
-        </div>
-
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={autoSync}
-            onChange={(e) => setAutoSync(e.target.checked)}
-            className="h-4 w-4 rounded accent-[var(--accent)]"
-          />
-          <span>Samstilla sjálfkrafa við vistun</span>
-        </label>
-
-        {settings.github?.lastSyncedAt && (
-          <p className="text-[11px] text-[var(--text-secondary)]">
-            Síðast samstillt:{' '}
-            {formatIcelandicDate(toDateKey(new Date(settings.github.lastSyncedAt)))}{' '}
-            kl. {formatTimeOfDay(settings.github.lastSyncedAt)}
-          </p>
-        )}
-
-        {settings.github?.lastSyncError && (
-          <p className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
-            {settings.github.lastSyncError}
-          </p>
-        )}
-
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <button
-            type="button"
-            onClick={() => void handleSaveGitHub()}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border bg-[var(--bg-page)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-          >
-            <Check className="h-4 w-4" />
-            <span>Vista tengingu</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleSyncNow()}
-            disabled={syncing || !ghToken.trim()}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Samstilli...' : 'Samstilla núna'}</span>
-          </button>
-        </div>
-      </section>
-
-      {/* Morning & Evening Digest Email Toggles */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="flex items-center gap-2">
-          <Mail className="h-4 w-4 text-[var(--accent)]" />
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Morgun- og kvöldyfirlit (Gmail)
-          </h2>
-        </div>
-        <p className="text-xs text-[var(--text-secondary)]">
-          Stýrir hvort tölvupóstur sé sendur á{' '}
-          <strong>{digestEmail?.recipient || 'þitt netfang'}</strong>.
-          Yfirlitin birtast alltaf á forsíðu HAMpa óháð þessu.
-        </p>
-
-        <div className="space-y-2">
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border bg-[var(--bg-page)] px-3.5 py-2.5 text-sm">
-            <span>Morgunyfirlit ({digestEmail?.morningTime ?? '09:00'})</span>
-            <input
-              type="checkbox"
-              checked={digestEmail?.morningEnabled ?? true}
-              disabled={savingDigest || !isGitHubSyncConfigured(settings)}
-              onChange={() => void handleToggleDigest('morningEnabled')}
-              className="h-4 w-4 rounded accent-[var(--accent)]"
-            />
-          </label>
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border bg-[var(--bg-page)] px-3.5 py-2.5 text-sm">
-            <span>Kvöldyfirlit ({digestEmail?.eveningTime ?? '20:00'})</span>
-            <input
-              type="checkbox"
-              checked={digestEmail?.eveningEnabled ?? true}
-              disabled={savingDigest || !isGitHubSyncConfigured(settings)}
-              onChange={() => void handleToggleDigest('eveningEnabled')}
-              className="h-4 w-4 rounded accent-[var(--accent)]"
-            />
-          </label>
-        </div>
-      </section>
-
-      {/* Text Export (.txt) */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="flex items-center gap-2">
-          <FileText className="h-4 w-4 text-[var(--accent)]" />
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Textaskjals-útflutningur (.txt)
-          </h2>
-        </div>
-        <p className="text-xs text-[var(--text-secondary)]">
-          Hentugt yfirlit fyrir sálfræðing eða geðlækni.
-        </p>
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <label htmlFor="export-from" className="block text-[11px] font-medium text-[var(--text-secondary)]">
-              Frá
-            </label>
-            <input
-              id="export-from"
-              type="date"
-              value={exportFrom}
-              onChange={(e) => setExportFrom(e.target.value)}
-              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="export-to" className="block text-[11px] font-medium text-[var(--text-secondary)]">
-              Til
-            </label>
-            <input
-              id="export-to"
-              type="date"
-              value={exportTo}
-              onChange={(e) => setExportTo(e.target.value)}
-              className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
-            />
-          </div>
-        </div>
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-          <input
-            type="checkbox"
-            checked={includeHealthInTxt}
-            onChange={(e) => setIncludeHealthInTxt(e.target.checked)}
-            className="h-4 w-4 rounded accent-[var(--accent)]"
-          />
-          <span>Hafa með stutt Garmin- og þyngdaryfirlit</span>
-        </label>
+      {/* 1. Útlit, næðishamur og mjúk sýn */}
+      <section className="hampa-card overflow-hidden rounded-[24px]">
         <button
           type="button"
-          onClick={() => void handleTextExport()}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border bg-[var(--bg-page)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+          onClick={() =>
+            setOpenSection((prev) => (prev === 'appearance' ? null : 'appearance'))
+          }
+          className="flex w-full items-center justify-between gap-3 p-5 text-left"
         >
-          <Download className="h-4 w-4 text-[var(--accent)]" />
-          <span>Deila / sækja .txt yfirlit</span>
-        </button>
-      </section>
-
-      {/* Theme */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <h2 className="text-sm font-bold text-[var(--text-primary)]">Útlit</h2>
-        <div className="grid grid-cols-3 gap-2">
-          {(
-            [
-              { id: 'system', label: 'Kerfi', Icon: Monitor },
-              { id: 'light', label: 'Ljóst', Icon: Sun },
-              { id: 'dark', label: 'Dökkt', Icon: Moon },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = settings.theme === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => void handleThemeChange(id)}
-                aria-pressed={active}
-                className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
-                    : 'bg-[var(--bg-page)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Tags */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div>
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Merki (Dálkur 1)
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Flokkuð í Þema, Fólk og Staður. Gamlar skráningar halda sínum merkjum.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {visibleTags.map((tag) => (
-            <span
-              key={tag}
-              className="inline-flex items-center gap-1 rounded-xl border bg-[var(--bg-page)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)]"
-            >
-              <span>{tag}</span>
-              <button
-                type="button"
-                onClick={() => void handleHideOrDeleteTag(tag)}
-                aria-label={`Eyða eða fela ${tag}`}
-                className="rounded p-0.5 text-[var(--text-secondary)] hover:text-[var(--danger)]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </span>
-          ))}
-        </div>
-
-        {hiddenDefaultTags.length > 0 && (
-          <div className="space-y-1.5 rounded-xl bg-[var(--bg-page)] p-3">
-            <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-              Falin sjálfgefin merki:
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Útlit, næðishamur og mjúk sýn
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              {settings.theme === 'dark'
+                ? 'Dökkt þema'
+                : settings.theme === 'light'
+                  ? 'Ljóst þema'
+                  : 'Fylgir kerfi'}
+              {settings.privacyBlur ? ' · Næðishamur virkur' : ''}
+              {settings.gentleView ? ' · Mjúk sýn virk' : ''}
             </p>
-            <div className="flex flex-wrap gap-1.5">
-              {hiddenDefaultTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => void handleRestoreDefaultTag(tag)}
-                  className="inline-flex items-center gap-1 rounded-lg border bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--accent)]"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>{tag}</span>
-                </button>
-              ))}
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform ${
+              openSection === 'appearance' ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSection === 'appearance' && (
+          <div className="space-y-4 border-t px-5 pb-5 pt-4">
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'system', label: 'Kerfi', Icon: Monitor },
+                  { id: 'light', label: 'Ljóst', Icon: Sun },
+                  { id: 'dark', label: 'Dökkt', Icon: Moon },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = settings.theme === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void handleThemeChange(id)}
+                    aria-pressed={active}
+                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-[var(--accent)] text-[var(--accent-text)]'
+                        : 'bg-[var(--bg-page)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="divide-y rounded-2xl bg-[var(--bg-page)] px-4">
+              <label className="flex cursor-pointer items-center justify-between gap-3 py-3">
+                <div className="flex items-start gap-2.5">
+                  <Eye className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Næðishamur (óskýr texti)
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      Hylur viðkvæmar hugsanir og athugasemdir á almannafæri.
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.privacyBlur)}
+                  onChange={async (e) => {
+                    const current = await ensureSettings();
+                    await saveSettingsAndSync({
+                      ...current,
+                      privacyBlur: e.target.checked,
+                    });
+                  }}
+                  className="h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-3 py-3">
+                <div className="flex items-start gap-2.5">
+                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Mjúk sýn (Gentle View)
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      Felur tölulegar einkunnir og stig á kvíðadögum.
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.gentleView)}
+                  onChange={async (e) => {
+                    const current = await ensureSettings();
+                    await saveSettingsAndSync({
+                      ...current,
+                      gentleView: e.target.checked,
+                    });
+                  }}
+                  className="h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                />
+              </label>
             </div>
           </div>
         )}
-
-        <div className="flex flex-wrap gap-2">
-          <select
-            value={newTagGroup}
-            onChange={(e) => setNewTagGroup(e.target.value as TagGroupId)}
-            aria-label="Merkjaflokkur"
-            className="min-h-[42px] rounded-xl border bg-[var(--bg-page)] px-2.5 text-xs text-[var(--text-primary)]"
-          >
-            {TAG_GROUPS.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.title}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={newTag}
-            onChange={(e) => setNewTag(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleAddTag();
-              }
-            }}
-            placeholder="Nýtt merki..."
-            className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => void handleAddTag()}
-            className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Bæta við</span>
-          </button>
-        </div>
       </section>
 
-      {/* Evening Habits */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div>
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Kvöldvenjur í dagbók
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            Sérsníddu já/nei atriðin í kvöldhluta dagbókarinnar.
-          </p>
-        </div>
+      {/* 2. Merki og venjur */}
+      <section className="hampa-card overflow-hidden rounded-[24px]">
+        <button
+          type="button"
+          onClick={() =>
+            setOpenSection((prev) => (prev === 'tags-habits' ? null : 'tags-habits'))
+          }
+          className="flex w-full items-center justify-between gap-3 p-5 text-left"
+        >
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Merki og venjur
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              {visibleTags.length} merki ·{' '}
+              {settings.eveningHabits.filter((h) => h.active).length} virkar venjur
+            </p>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform ${
+              openSection === 'tags-habits' ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
 
-        <div className="space-y-2">
-          {settings.eveningHabits
-            .filter((h) => h.active)
-            .map((habit) => (
-              <div key={habit.id} className="flex items-center gap-2">
+        {openSection === 'tags-habits' && (
+          <div className="space-y-6 border-t px-5 pb-5 pt-4">
+            {/* Evening Habits */}
+            <div className="space-y-3">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                  Venjur í dagbók
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  1-smells gátmerki (gert / sleppt / ógert). Garmin-venjur fyllast
+                  sjálfkrafa.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                {settings.eveningHabits
+                  .filter((h) => h.active)
+                  .map((habit) => (
+                    <div key={habit.id} className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={habitDrafts[habit.id] ?? habit.label}
+                          onChange={(e) =>
+                            setHabitDrafts((prev) => ({
+                              ...prev,
+                              [habit.id]: e.target.value,
+                            }))
+                          }
+                          onBlur={() => {
+                            const draft = habitDrafts[habit.id];
+                            if (draft !== undefined) {
+                              void handleCommitHabitRename(habit.id, draft);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              (e.currentTarget as HTMLInputElement).blur();
+                            }
+                          }}
+                          aria-label={`Heiti venju ${habit.label}`}
+                          className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveHabit(habit.id)}
+                          aria-label={`Fjarlægja ${habit.label}`}
+                          className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl bg-[var(--bg-page)] text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {habit.autoRule && (
+                        <p className="pl-1 text-[11px] font-medium text-[var(--accent)]">
+                          Sjálfvirk Garmin-tenging:{' '}
+                          {habit.autoRule.metric === 'steps'
+                            ? `${habit.autoRule.minValue.toLocaleString('is-IS')}+ skref`
+                            : `${habit.autoRule.minValue}+ klst. svefn`}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+              </div>
+
+              <div className="flex gap-2">
                 <input
                   type="text"
-                  value={habitDrafts[habit.id] ?? habit.label}
-                  onChange={(e) =>
-                    setHabitDrafts((prev) => ({
-                      ...prev,
-                      [habit.id]: e.target.value,
-                    }))
-                  }
-                  onBlur={() => {
-                    const draft = habitDrafts[habit.id];
-                    if (draft !== undefined) {
-                      void handleCommitHabitRename(habit.id, draft);
-                    }
-                  }}
+                  value={newHabit}
+                  onChange={(e) => setNewHabit(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      (e.currentTarget as HTMLInputElement).blur();
+                      void handleAddHabit();
                     }
                   }}
-                  aria-label={`Heiti venju ${habit.label}`}
+                  placeholder="Ný venja (t.d. Útivera)..."
                   className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={() => void handleRemoveHabit(habit.id)}
-                  aria-label={`Fjarlægja ${habit.label}`}
-                  className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border bg-[var(--bg-page)] text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                  onClick={() => void handleAddHabit()}
+                  className="inline-flex min-h-[42px] items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Plus className="h-4 w-4" />
+                  <span>Bæta við</span>
                 </button>
               </div>
-            ))}
-        </div>
 
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={newHabit}
-            onChange={(e) => setNewHabit(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleAddHabit();
-              }
-            }}
-            placeholder="Ný venja (t.d. Lyf, Útivera)..."
-            className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => void handleAddHabit()}
-            className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Bæta við</span>
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={() => void handleAddRecommendedHabits()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[var(--accent)] hover:opacity-85"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Bæta við heilsu- og Garmin-venjum</span>
+              </button>
+            </div>
 
-        <button
-          type="button"
-          onClick={() => void handleAddRecommendedHabits()}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border bg-[var(--bg-page)] px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-subtle)]"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>Bæta við heilsuvenjum (lyf/D-vítamín, kvöldrútína)</span>
-        </button>
+            {/* Tags */}
+            <div className="space-y-3 border-t pt-5">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                  Merki (Dálkur 1)
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  Flokkuð í Þema, Fólk og Staður. Gamlar skráningar halda sínum
+                  merkjum.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {visibleTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-page)] px-3 py-1 text-xs font-medium text-[var(--text-primary)]"
+                  >
+                    <span>{tag}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleHideOrDeleteTag(tag)}
+                      aria-label={`Eyða eða fela ${tag}`}
+                      className="rounded p-0.5 text-[var(--text-secondary)] hover:text-[var(--danger)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              {hiddenDefaultTags.length > 0 && (
+                <div className="space-y-1.5 rounded-2xl bg-[var(--bg-page)] p-3">
+                  <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Falin sjálfgefin merki:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {hiddenDefaultTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => void handleRestoreDefaultTag(tag)}
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{tag}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={newTagGroup}
+                  onChange={(e) => setNewTagGroup(e.target.value as TagGroupId)}
+                  aria-label="Merkjaflokkur"
+                  className="min-h-[42px] rounded-xl border bg-[var(--bg-page)] px-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  {TAG_GROUPS.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.title}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={newTag}
+                  onChange={(e) => setNewTag(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddTag();
+                    }
+                  }}
+                  placeholder="Nýtt merki..."
+                  className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddTag()}
+                  className="inline-flex min-h-[42px] items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Bæta við</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Backup & Restore */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div>
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Afrit og endurheimt (JSON)
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-            GitHub-lykill (PAT) er aldrei settur í útflutt afrit.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <button
-            type="button"
-            onClick={() => void handleExport()}
-            className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--accent-text)] hover:bg-[var(--accent-hover)]"
-          >
-            <Download className="h-4 w-4" />
-            <span>Sækja afrit (JSON)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border bg-[var(--bg-page)] px-4 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-          >
-            <Upload className="h-4 w-4" />
-            <span>Endurheimta úr afriti</span>
-          </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={(e) => void handleFileChange(e)}
-            className="hidden"
+      {/* 3. GitHub-samstilling og tölvupóstsyfirlit */}
+      <section className="hampa-card overflow-hidden rounded-[24px]">
+        <button
+          type="button"
+          onClick={() => setOpenSection((prev) => (prev === 'sync' ? null : 'sync'))}
+          className="flex w-full items-center justify-between gap-3 p-5 text-left"
+        >
+          <div className="flex items-center gap-2.5">
+            <Cloud className="h-4 w-4 text-[var(--accent)]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                GitHub-samstilling og tölvupóstsyfirlit
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                {isGitHubSyncConfigured(settings)
+                  ? settings.github?.lastSyncedAt
+                    ? `Tengt · síðast samstillt kl. ${formatTimeOfDay(settings.github.lastSyncedAt)}`
+                    : 'Tengt'
+                  : 'Ekki tengt enn'}
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform ${
+              openSection === 'sync' ? 'rotate-180' : ''
+            }`}
           />
-        </div>
+        </button>
+
+        {openSection === 'sync' && (
+          <div className="space-y-4 border-t px-5 pb-5 pt-4">
+            <p className="text-xs text-[var(--text-secondary)]">
+              Fine-grained PAT-lykill með <strong>Contents: Read and write</strong>{' '}
+              eingöngu á `heilsugogn`. Geymdur aðeins á þessu tæki (aldrei í afritum).
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label
+                  htmlFor="gh-owner"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                >
+                  Notandi (owner)
+                </label>
+                <input
+                  id="gh-owner"
+                  type="text"
+                  value={ghOwner}
+                  onChange={(e) => setGhOwner(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="gh-repo"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                >
+                  Repo
+                </label>
+                <input
+                  id="gh-repo"
+                  type="text"
+                  value={ghRepo}
+                  onChange={(e) => setGhRepo(e.target.value)}
+                  className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="gh-token"
+                className="block text-[11px] font-medium text-[var(--text-secondary)]"
+              >
+                GitHub Fine-grained Token (PAT)
+              </label>
+              <input
+                id="gh-token"
+                type="password"
+                value={ghToken}
+                onChange={(e) => setGhToken(e.target.value)}
+                placeholder="github_pat_..."
+                className="min-h-[42px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={autoSync}
+                onChange={(e) => setAutoSync(e.target.checked)}
+                className="h-4 w-4 rounded accent-[var(--accent)]"
+              />
+              <span>Samstilla sjálfkrafa við vistun</span>
+            </label>
+
+            {settings.github?.lastSyncError && (
+              <p className="rounded-xl bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                {settings.github.lastSyncError}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => void handleSaveGitHub()}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-page)] px-3 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                <Check className="h-4 w-4" />
+                <span>Vista tengingu</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleSyncNow()}
+                disabled={syncing || !ghToken.trim()}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                <span>{syncing ? 'Samstilli...' : 'Samstilla núna'}</span>
+              </button>
+            </div>
+
+            {/* Digest Toggles */}
+            <div className="space-y-2 border-t pt-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                <Mail className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Morgun- og kvöldyfirlit (Gmail)</span>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Netfang: <strong>{digestEmail?.recipient || 'ekki stillt'}</strong>
+              </p>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl bg-[var(--bg-page)] px-3.5 py-2.5 text-xs font-medium">
+                <span>Morgunyfirlit ({digestEmail?.morningTime ?? '09:00'})</span>
+                <input
+                  type="checkbox"
+                  checked={digestEmail?.morningEnabled ?? true}
+                  disabled={savingDigest || !isGitHubSyncConfigured(settings)}
+                  onChange={() => void handleToggleDigest('morningEnabled')}
+                  className="h-4 w-4 rounded accent-[var(--accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl bg-[var(--bg-page)] px-3.5 py-2.5 text-xs font-medium">
+                <span>Kvöldyfirlit ({digestEmail?.eveningTime ?? '20:00'})</span>
+                <input
+                  type="checkbox"
+                  checked={digestEmail?.eveningEnabled ?? true}
+                  disabled={savingDigest || !isGitHubSyncConfigured(settings)}
+                  onChange={() => void handleToggleDigest('eveningEnabled')}
+                  className="h-4 w-4 rounded accent-[var(--accent)]"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 4. Útflutningur og afrit */}
+      <section className="hampa-card overflow-hidden rounded-[24px]">
+        <button
+          type="button"
+          onClick={() =>
+            setOpenSection((prev) => (prev === 'export' ? null : 'export'))
+          }
+          className="flex w-full items-center justify-between gap-3 p-5 text-left"
+        >
+          <div className="flex items-center gap-2.5">
+            <FileText className="h-4 w-4 text-[var(--accent)]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Útflutningur fyrir sálfræðing og afrit
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Textayfirlit (.txt) og JSON-afritun/endurheimt
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform ${
+              openSection === 'export' ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSection === 'export' && (
+          <div className="space-y-5 border-t px-5 pb-5 pt-4">
+            {/* Text Export */}
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="export-from"
+                    className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                  >
+                    Frá
+                  </label>
+                  <input
+                    id="export-from"
+                    type="date"
+                    value={exportFrom}
+                    onChange={(e) => setExportFrom(e.target.value)}
+                    className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="export-to"
+                    className="block text-[11px] font-medium text-[var(--text-secondary)]"
+                  >
+                    Til
+                  </label>
+                  <input
+                    id="export-to"
+                    type="date"
+                    value={exportTo}
+                    onChange={(e) => setExportTo(e.target.value)}
+                    className="min-h-[40px] w-full rounded-xl border bg-[var(--bg-page)] px-3 text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={includeHealthInTxt}
+                  onChange={(e) => setIncludeHealthInTxt(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--accent)]"
+                />
+                <span>Hafa með stutt Garmin- og þyngdaryfirlit</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleTextExport()}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--bg-page)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                <Download className="h-4 w-4 text-[var(--accent)]" />
+                <span>Deila / sækja .txt yfirlit</span>
+              </button>
+            </div>
+
+            {/* Backup & Restore */}
+            <div className="space-y-3 border-t pt-4">
+              <p className="text-xs text-[var(--text-secondary)]">
+                JSON-afrit inniheldur aldrei GitHub-lykilinn þinn (PAT).
+              </p>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => void handleExport()}
+                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--accent-hover)]"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Sækja afrit (JSON)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[var(--bg-page)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                >
+                  <Upload className="h-4 w-4" />
+                  <span>Endurheimta úr afriti</span>
+                </button>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void handleFileChange(e)}
+                  className="hidden"
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Restore Preview Modal */}

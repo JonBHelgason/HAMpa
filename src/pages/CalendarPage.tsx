@@ -21,7 +21,7 @@ import {
   LEVEL_LABELS,
   MOOD_SCALES,
 } from '../data/defaults';
-import { db, useHealthCache } from '../db/db';
+import { db, useAppSettings, useHealthCache } from '../db/db';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import { computeDayEmotionBlend } from '../domain/calendar';
 import {
@@ -85,6 +85,8 @@ export function CalendarPage({
     [] as DiaryEntry[],
   );
   const cache = useHealthCache();
+  const settings = useAppSettings();
+  const gentleView = Boolean(settings.gentleView);
 
   const diaryByDate = useMemo(
     () => new Map(diaryEntries.map((d) => [d.dateKey, d])),
@@ -155,26 +157,31 @@ export function CalendarPage({
     <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-5">
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold text-[var(--text-primary)]">
-          Dagatal
-        </h1>
+        <div>
+          <p className="text-xs font-medium text-[var(--text-secondary)]">
+            {periodTitle}
+          </p>
+          <h1 className="font-editorial text-[28px] font-normal leading-tight text-[var(--text-primary)]">
+            Dagatal
+          </h1>
+        </div>
         <div className="flex items-center gap-2">
           {selectedDateKey !== todayKey && (
             <button
               type="button"
               onClick={jumpToday}
-              className="min-h-[38px] rounded-xl border bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--accent)] hover:bg-[var(--bg-subtle)]"
+              className="rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent)]"
             >
               Í dag
             </button>
           )}
-          <div className="inline-flex rounded-xl border bg-[var(--bg-subtle)] p-0.5">
+          <div className="inline-flex rounded-full bg-[var(--bg-subtle)] p-1">
             <button
               type="button"
               onClick={() => setViewMode('week')}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                 viewMode === 'week'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-secondary)]'
               }`}
             >
@@ -183,9 +190,9 @@ export function CalendarPage({
             <button
               type="button"
               onClick={() => setViewMode('month')}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition-colors ${
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                 viewMode === 'month'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                   : 'text-[var(--text-secondary)]'
               }`}
             >
@@ -196,7 +203,7 @@ export function CalendarPage({
       </header>
 
       {/* Calendar Card */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
+      <section className="hampa-card space-y-3 rounded-[24px] p-4">
         <div className="flex items-center justify-between">
           <button
             type="button"
@@ -329,9 +336,9 @@ export function CalendarPage({
         </div>
 
         {/* Garmin summary card if available */}
-        {(garminDay || dayWeight !== undefined) && (
-          <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+        {(garminDay || dayWeight !== undefined) && !gentleView && (
+          <div className="hampa-card space-y-2 rounded-[22px] p-4">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
               <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span>Garmin & þyngd</span>
             </div>
@@ -375,7 +382,7 @@ export function CalendarPage({
 
         {/* Energy & Mood Side-by-Side */}
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
+          <div className="hampa-card space-y-2 rounded-[22px] p-4">
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
               <Zap className="h-3.5 w-3.5 text-[#E59A2E]" />
               <span>Orka og áhugi</span>

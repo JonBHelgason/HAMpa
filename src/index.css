@@ -2,40 +2,46 @@
 
 @layer base {
   :root {
-    --bg-page: #f7f4ef;
+    --bg-page: #f6f3ee;
     --bg-surface: #fffdf9;
-    --bg-subtle: #efeae1;
-    --border: #e4ddd1;
-    --text-primary: #25211d;
-    --text-secondary: #6c6359;
+    --bg-subtle: #ede8df;
+    --border: rgba(37, 33, 29, 0.09);
+    --border-strong: rgba(37, 33, 29, 0.16);
+    --text-primary: #231f1b;
+    --text-secondary: #6e655b;
     --accent: #496a59;
     --accent-hover: #3b5849;
-    --accent-soft: #e6efe9;
+    --accent-soft: #e5efe9;
     --accent-text: #ffffff;
-    --warning-bg: #fdf3e1;
-    --warning-text: #8a5a16;
-    --warning-border: #eed4a4;
+    --warning-bg: #faf0de;
+    --warning-text: #855615;
+    --warning-border: rgba(180, 120, 30, 0.24);
     --danger: #b54545;
     --danger-soft: #faeaea;
+    --shadow-card: 0 2px 10px rgba(37, 33, 29, 0.045), 0 1px 2px rgba(37, 33, 29, 0.03);
+    --nav-bg: rgba(255, 253, 249, 0.9);
     color-scheme: light;
   }
 
   .dark {
-    --bg-page: #161412;
-    --bg-surface: #201d1a;
+    --bg-page: #151311;
+    --bg-surface: #1f1c19;
     --bg-subtle: #2a2622;
-    --border: #38322c;
-    --text-primary: #f2ede6;
-    --text-secondary: #a69d93;
+    --border: rgba(242, 237, 230, 0.09);
+    --border-strong: rgba(242, 237, 230, 0.16);
+    --text-primary: #f1ece4;
+    --text-secondary: #a1978c;
     --accent: #82b097;
-    --accent-hover: #95bfa8;
-    --accent-soft: #223029;
-    --accent-text: #0e1310;
-    --warning-bg: #2e2416;
-    --warning-text: #f0c273;
-    --warning-border: #594322;
+    --accent-hover: #96c1aa;
+    --accent-soft: rgba(130, 176, 151, 0.16);
+    --accent-text: #101613;
+    --warning-bg: rgba(240, 194, 115, 0.12);
+    --warning-text: #edc174;
+    --warning-border: rgba(240, 194, 115, 0.24);
     --danger: #e06c6c;
     --danger-soft: #362020;
+    --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
+    --nav-bg: rgba(31, 28, 25, 0.92);
     color-scheme: dark;
   }
 
@@ -56,19 +62,56 @@
   }
 }
 
+.font-editorial {
+  font-family:
+    Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino,
+    serif;
+  letter-spacing: -0.015em;
+}
+
+.hampa-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.privacy-text {
+  transition: filter 0.2s ease;
+}
+
+.privacy-active .privacy-text {
+  filter: blur(5px);
+  user-select: none;
+}
+
+@keyframes hampaSheetUp {
+  from {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet {
+  animation: hampaSheetUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .page-shell {
-  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom));
 }
 
 .bottom-nav-safe {
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: calc(0.85rem + env(safe-area-inset-bottom));
 }
 
 /* Comfortable touch sliders */
 input[type="range"].hampa-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 8px;
+  height: 6px;
   border-radius: 9999px;
   background: var(--bg-subtle);
   outline: none;
@@ -82,8 +125,8 @@ input[type="range"].hampa-slider::-webkit-slider-thumb {
   height: 24px;
   border-radius: 9999px;
   background: var(--accent);
-  border: 2px solid var(--bg-surface);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  border: 2.5px solid var(--bg-surface);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.22);
   cursor: pointer;
 }
 
@@ -92,7 +135,7 @@ input[type="range"].hampa-slider::-moz-range-thumb {
   height: 24px;
   border-radius: 9999px;
   background: var(--accent);
-  border: 2px solid var(--bg-surface);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  border: 2.5px solid var(--bg-surface);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.22);
   cursor: pointer;
 }

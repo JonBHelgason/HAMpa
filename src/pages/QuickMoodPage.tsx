@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRightCircle, Check, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRightCircle, Check, ChevronDown, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { EmotionWheelPicker } from '../components/wheel/EmotionWheelPicker';
@@ -6,7 +6,12 @@ import { normalizeIntensityTo10 } from '../data/emotionWheel';
 import { db, makeTombstoneId, recordDeletion } from '../db/db';
 import { scheduleAutoSync } from '../db/githubSync';
 import type { QuickMoodEntry, ThoughtRecord } from '../db/schema';
-import { toDateKey, toLocalDatetimeValue } from '../domain/dates';
+import {
+  formatShortIcelandicDate,
+  formatTimeOfDay,
+  toDateKey,
+  toLocalDatetimeValue,
+} from '../domain/dates';
 import { createEmptyThoughtRecord, createId } from '../domain/thoughtRecord';
 
 interface QuickMoodPageProps {
@@ -23,6 +28,7 @@ export function QuickMoodPage({
   onConvertToThoughtRecord,
 }: QuickMoodPageProps) {
   const [loaded, setLoaded] = useState(entryId === null);
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [entry, setEntry] = useState<QuickMoodEntry>(() => {
     const now = new Date();
     const dk = initialDateKey ?? toDateKey(now);
@@ -184,51 +190,69 @@ export function QuickMoodPage({
     );
   }
 
+  const timestampLabel = `${
+    entry.dateKey === toDateKey() ? 'Í dag' : formatShortIcelandicDate(entry.dateKey)
+  } · ${formatTimeOfDay(entry.createdAt)}`;
+
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-4">
       <header className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border bg-[var(--bg-surface)] px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)] hover:opacity-85"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Til baka</span>
         </button>
 
-        <h1 className="text-base font-bold text-[var(--text-primary)]">
-          Skrá líðan
-        </h1>
+        <div className="text-center">
+          <h1 className="font-editorial text-lg font-normal text-[var(--text-primary)]">
+            Skrá líðan
+          </h1>
+          <button
+            type="button"
+            onClick={() => setShowDatePicker((v) => !v)}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
+          >
+            <span>{timestampLabel}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${showDatePicker ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </div>
 
         {entryId ? (
           <button
             type="button"
             onClick={() => setShowDeleteConfirm(true)}
             aria-label="Eyða líðan"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+            className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
           >
             <Trash2 className="h-4 w-4" />
           </button>
         ) : (
-          <div className="w-[44px]" />
+          <div className="w-[42px]" />
         )}
       </header>
 
-      <div className="space-y-1.5 rounded-2xl border bg-[var(--bg-surface)] p-3.5">
-        <label
-          htmlFor="quick-mood-datetime"
-          className="block text-xs font-semibold text-[var(--text-secondary)]"
-        >
-          Dagsetning og tími
-        </label>
-        <input
-          id="quick-mood-datetime"
-          type="datetime-local"
-          value={toLocalDatetimeValue(entry.createdAt)}
-          onChange={(e) => handleDateTimeChange(e.target.value)}
-          className="w-full rounded-xl border bg-[var(--bg-page)] px-3 py-2 text-sm text-[var(--text-primary)]"
-        />
-      </div>
+      {showDatePicker && (
+        <div className="hampa-card space-y-1.5 rounded-2xl p-4">
+          <label
+            htmlFor="quick-mood-datetime"
+            className="block text-xs font-semibold text-[var(--text-secondary)]"
+          >
+            Dagsetning og tími
+          </label>
+          <input
+            id="quick-mood-datetime"
+            type="datetime-local"
+            value={toLocalDatetimeValue(entry.createdAt)}
+            onChange={(e) => handleDateTimeChange(e.target.value)}
+            className="w-full rounded-xl border bg-[var(--bg-page)] px-3 py-2 text-sm text-[var(--text-primary)]"
+          />
+        </div>
+      )}
 
       <EmotionWheelPicker
         selected={entry.emotions}
@@ -237,10 +261,10 @@ export function QuickMoodPage({
         onChangeIntensity={handleChangeIntensity}
       />
 
-      <div className="space-y-1.5 rounded-2xl border bg-[var(--bg-surface)] p-4">
+      <div className="hampa-card space-y-1.5 rounded-[24px] p-5">
         <label
           htmlFor="quick-mood-note"
-          className="block text-sm font-semibold text-[var(--text-primary)]"
+          className="block text-xs font-semibold text-[var(--text-secondary)]"
         >
           Stutt athugasemd (valfrjálst)
         </label>
@@ -256,7 +280,7 @@ export function QuickMoodPage({
             }))
           }
           placeholder="T.d. hvað var í gangi rétt áður..."
-          className="w-full rounded-xl border bg-[var(--bg-page)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
+          className="privacy-text w-full rounded-2xl border bg-[var(--bg-page)] p-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
         />
       </div>
 

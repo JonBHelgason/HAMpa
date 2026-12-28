@@ -74,6 +74,7 @@ export interface DiaryHabitCheck {
   habitId: string;
   label: string;
   answer: boolean | null;
+  skipped?: boolean;
 }
 
 export type LevelRating = 'litid' | 'midlungs' | 'mikid';
@@ -95,10 +96,16 @@ export interface DiaryEntry {
   evening?: DiaryEvening;
 }
 
+export interface HabitAutoRule {
+  metric: 'steps' | 'sleep_hrs';
+  minValue: number;
+}
+
 export interface EveningHabitDef {
   id: string;
   label: string;
   active: boolean;
+  autoRule?: HabitAutoRule;
 }
 
 export type ThemePreference = 'system' | 'light' | 'dark';
@@ -129,6 +136,8 @@ export interface AppSettings {
   id: 'main';
   updatedAt?: string;
   theme: ThemePreference;
+  privacyBlur?: boolean;
+  gentleView?: boolean;
   customTags: string[];
   hiddenDefaultTags: string[];
   groupedCustomTags?: TagGroupMap;

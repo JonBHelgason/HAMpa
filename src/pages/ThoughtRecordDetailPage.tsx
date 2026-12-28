@@ -100,17 +100,17 @@ export function ThoughtRecordDetailPage({
       </div>
 
       {/* Situation */}
-      <section className="space-y-2.5 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+      <section className="hampa-card space-y-2.5 rounded-[24px] p-5">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
           1 · Aðstæður
         </div>
         {record.situation.title?.trim() && (
-          <h1 className="text-lg font-bold text-[var(--text-primary)]">
+          <h1 className="font-editorial privacy-text text-xl font-normal text-[var(--text-primary)]">
             {record.situation.title}
           </h1>
         )}
         {record.situation.description.trim() && (
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
+          <p className="privacy-text whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
             {record.situation.description}
           </p>
         )}
@@ -129,8 +129,8 @@ export function ThoughtRecordDetailPage({
       </section>
 
       {/* Emotions */}
-      <section className="space-y-2.5 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+      <section className="hampa-card space-y-2.5 rounded-[24px] p-5">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
           2 · Tilfinningar (1–10)
         </div>
         {record.emotions.length === 0 ? (
@@ -150,11 +150,11 @@ export function ThoughtRecordDetailPage({
 
       {/* Thoughts & Reappraisal */}
       <section className="space-y-3">
-        <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+        <div className="px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
           3 & 4 · Hugsanir og endurmat
         </div>
         {record.thoughtGroups.length === 0 ? (
-          <p className="rounded-2xl border bg-[var(--bg-surface)] p-4 text-xs text-[var(--text-secondary)]">
+          <p className="hampa-card rounded-[24px] p-5 text-xs text-[var(--text-secondary)]">
             Engar hugsanir skráðar enn.
           </p>
         ) : (
@@ -172,14 +172,14 @@ export function ThoughtRecordDetailPage({
             return (
               <div
                 key={group.id}
-                className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4"
+                className="hampa-card space-y-3 rounded-[24px] p-5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
                     Hugsun {idx + 1}
                     {groupThoughts.length > 1 ? ` (${groupThoughts.length} tengdar)` : ''}
                   </span>
-                  <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-bold tabular-nums text-[var(--text-primary)]">
+                  <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--text-primary)]">
                     Trú: {group.beliefBefore}%{hasAfter ? ` → ${group.beliefAfter}%` : ''}
                   </span>
                 </div>

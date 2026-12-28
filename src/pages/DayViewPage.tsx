@@ -14,7 +14,7 @@ import {
   ThoughtStatusBadge,
 } from '../components/ui/EntryBadges';
 import { LEVEL_LABELS } from '../data/defaults';
-import { db, useHealthCache } from '../db/db';
+import { db, useAppSettings, useHealthCache } from '../db/db';
 import { computeDayEmotionBlend } from '../domain/calendar';
 import {
   formatIcelandicDate,
@@ -56,6 +56,8 @@ export function DayViewPage({
     [dateKey],
   );
   const cache = useHealthCache();
+  const settings = useAppSettings();
+  const gentleView = Boolean(settings.gentleView);
 
   const segments = computeDayEmotionBlend(thoughtRecords, quickMoods, dateKey);
   const dayNumber = parseDateKey(dateKey).getDate();
@@ -82,17 +84,17 @@ export function DayViewPage({
           type="button"
           onClick={onBack}
           aria-label="Til baka"
-          className="flex h-10 w-10 items-center justify-center rounded-xl border bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:opacity-85"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
-        <h1 className="text-lg font-bold text-[var(--text-primary)]">
+        <h1 className="font-editorial text-xl font-normal text-[var(--text-primary)]">
           {formatIcelandicDate(dateKey)}
         </h1>
       </header>
 
       {/* Large Emotion Ring */}
-      <div className="flex flex-col items-center gap-3 rounded-2xl border bg-[var(--bg-surface)] p-5">
+      <div className="hampa-card flex flex-col items-center gap-3 rounded-[24px] p-5">
         <DayEmotionRing
           segments={segments}
           dayNumber={dayNumber}
@@ -103,13 +105,14 @@ export function DayViewPage({
             {segments.map((seg) => (
               <span
                 key={seg.coreId}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-[var(--bg-page)] px-2.5 py-0.5 text-xs text-[var(--text-primary)]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-page)] px-2.5 py-0.5 text-xs text-[var(--text-primary)]"
               >
                 <span
                   className="h-2.5 w-2.5 rounded-full"
                   style={{ backgroundColor: seg.ringColor }}
                 />
-                {seg.label} ({Math.round(seg.ratio * 100)}%)
+                {seg.label}
+                {!gentleView && ` (${Math.round(seg.ratio * 100)}%)`}
               </span>
             ))}
           </div>
@@ -121,9 +124,9 @@ export function DayViewPage({
       </div>
 
       {/* Garmin metrics card */}
-      {(garminDay || dayWeight !== undefined) && (
-        <section className="space-y-2.5 rounded-2xl border bg-[var(--bg-surface)] p-4">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">
+      {(garminDay || dayWeight !== undefined) && !gentleView && (
+        <section className="hampa-card space-y-2.5 rounded-[24px] p-5">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
             <Activity className="h-4 w-4 text-[var(--accent)]" />
             Garmin & þyngd
           </div>

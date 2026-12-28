@@ -1,34 +1,31 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  AlertCircle,
   ChevronDown,
   ChevronRight,
   Cloud,
-  Plus,
+  Eye,
+  EyeOff,
   RefreshCw,
   Settings,
-  Smile,
   Sparkles,
-  Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { DiaryEditorCard } from '../components/diary/DiaryEditorCard';
+import { BottomSheet } from '../components/ui/BottomSheet';
 import { DayEmotionRing } from '../components/ui/DayEmotionRing';
 import {
   EmotionPills,
   ThoughtStatusBadge,
 } from '../components/ui/EntryBadges';
-import { db, recordDeletion, useAppSettings, useHealthCache } from '../db/db';
+import { db, ensureSettings, useAppSettings, useHealthCache } from '../db/db';
 import {
   isGitHubSyncConfigured,
-  scheduleAutoSync,
   syncAllWithGitHub,
 } from '../db/githubSync';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import { computeDayEmotionBlend } from '../domain/calendar';
 import {
   formatIcelandicDate,
-  formatRelativeAge,
   formatShortIcelandicDate,
   formatTimeOfDay,
   getWeekDateKeys,
@@ -38,24 +35,29 @@ import {
 import { groupHomeEntries, type HomeEntryItem } from '../domain/thoughtRecord';
 
 interface HomePageProps {
-  onNewThoughtRecord: () => void;
   onOpenThoughtRecordDetail: (id: string) => void;
   onOpenThoughtRecordEdit: (id: string, initialColumn?: 1 | 2 | 3 | 4) => void;
-  onNewQuickMood: () => void;
   onOpenQuickMood: (id: string) => void;
   onOpenDayView: (dateKey: string) => void;
+  onOpenCalendar: () => void;
   onOpenSettings: () => void;
 }
 
 const WEEK_INITIALS = ['M', 'Þ', 'M', 'F', 'F', 'L', 'S'];
 
+function getGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 11) return 'Góðan morgun';
+  if (hour >= 11 && hour < 18) return 'Góðan daginn';
+  return 'Góða kvöldið';
+}
+
 export function HomePage({
-  onNewThoughtRecord,
   onOpenThoughtRecordDetail,
   onOpenThoughtRecordEdit,
-  onNewQuickMood,
   onOpenQuickMood,
   onOpenDayView,
+  onOpenCalendar,
   onOpenSettings,
 }: HomePageProps) {
   const thoughtRecords = useLiveQuery(
@@ -77,13 +79,9 @@ export function HomePage({
   const settings = useAppSettings();
 
   const [showOlder, setShowOlder] = useState(false);
-  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [pendingSheetOpen, setPendingSheetOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<
-    | { kind: 'thought'; id: string }
-    | { kind: 'mood'; id: string }
-    | null
-  >(null);
 
   const todayKey = toDateKey();
   const weekKeys = useMemo(() => getWeekDateKeys(todayKey), [todayKey]);
@@ -102,6 +100,17 @@ export function HomePage({
 
   const grouped = groupHomeEntries(thoughtRecords, quickMoods);
   const syncReady = isGitHubSyncConfigured(settings);
+  const privacyBlur = Boolean(settings.privacyBlur);
+  const gentleView = Boolean(settings.gentleView);
+
+  const handleTogglePrivacy = async () => {
+    const current = await ensureSettings(db);
+    await db.settings.put({
+      ...current,
+      privacyBlur: !current.privacyBlur,
+      updatedAt: new Date().toISOString(),
+    });
+  };
 
   const handleQuickSync = async () => {
     if (syncing || !syncReady) return;
@@ -113,144 +122,90 @@ export function HomePage({
     }
   };
 
-  const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    if (deleteTarget.kind === 'thought') {
-      await recordDeletion('thoughtRecords', deleteTarget.id, db);
+  const handleOpenPending = () => {
+    if (grouped.incomplete.length === 1) {
+      onOpenThoughtRecordEdit(grouped.incomplete[0].id, 4);
     } else {
-      await recordDeletion('quickMoods', deleteTarget.id, db);
+      setPendingSheetOpen(true);
     }
-    scheduleAutoSync(db);
-    setDeleteTarget(null);
   };
 
   const renderEntryCard = (item: HomeEntryItem, showDate: boolean) => {
     if (item.kind === 'thought') {
       const r = item.record;
-      const preview = r.situation.description.trim() || 'Engin lýsing á aðstæðum enn';
+      const preview =
+        r.situation.description.trim() || 'Engin lýsing á aðstæðum enn';
       return (
-        <div
+        <button
           key={`thought-${r.id}`}
+          type="button"
           onClick={() => onOpenThoughtRecordDetail(r.id)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onOpenThoughtRecordDetail(r.id);
-            }
-          }}
-          className="group cursor-pointer rounded-2xl border bg-[var(--bg-surface)] p-4 transition-colors hover:border-[var(--accent)]/60"
+          className="hampa-card w-full space-y-2 rounded-[22px] p-4 text-left transition-opacity hover:opacity-90"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <ThoughtStatusBadge record={r} />
-              <span className="text-xs text-[var(--text-secondary)]">
-                {showDate ? `${formatShortIcelandicDate(r.dateKey)} · ` : ''}
-                {formatTimeOfDay(r.createdAt)}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setDeleteTarget({ kind: 'thought', id: r.id });
-              }}
-              aria-label="Eyða skráningu"
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] opacity-70 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] hover:opacity-100"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-secondary)]">
+              {showDate ? `${formatShortIcelandicDate(r.dateKey)} · ` : ''}
+              {formatTimeOfDay(r.createdAt)}
+            </span>
+            <ThoughtStatusBadge record={r} />
           </div>
 
           {r.situation.title?.trim() && (
-            <p className="mt-2 text-sm font-bold text-[var(--text-primary)]">
+            <p className="privacy-text text-sm font-semibold text-[var(--text-primary)]">
               {r.situation.title}
             </p>
           )}
-          <p
-            className={`${r.situation.title?.trim() ? 'mt-0.5 text-xs text-[var(--text-secondary)]' : 'mt-2 text-sm text-[var(--text-primary)]'} line-clamp-2 leading-relaxed`}
-          >
+          <p className="privacy-text line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
             {preview}
           </p>
 
-          {(r.emotions.length > 0 || r.situation.tags.length > 0) && (
-            <div className="mt-3 flex flex-col gap-2">
+          {r.emotions.length > 0 && (
+            <div className="pt-0.5">
               <EmotionPills
                 emotions={r.emotions.map((em) => ({
                   id: em.id,
                   emotionId: em.emotionId,
                   intensity: em.intensityBefore,
+                  intensityAfter: em.intensityAfter,
                 }))}
                 max={4}
+                showAfter={r.status === 'completed' && !r.reappraisalSkipped}
+                hideIntensity={gentleView}
               />
-              {r.situation.tags.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {r.situation.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
           )}
-        </div>
+        </button>
       );
     }
 
     const m = item.entry;
     return (
-      <div
+      <button
         key={`mood-${m.id}`}
+        type="button"
         onClick={() => onOpenQuickMood(m.id)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onOpenQuickMood(m.id);
-          }
-        }}
-        className="cursor-pointer rounded-2xl border bg-[var(--bg-surface)] p-4 transition-colors hover:border-[var(--accent)]/60"
+        className="hampa-card w-full space-y-2 rounded-[22px] p-4 text-left transition-opacity hover:opacity-90"
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full border bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
-              <Smile className="h-3 w-3 text-[var(--accent)]" />
-              <span>Líðan</span>
-            </span>
-            <span className="text-xs text-[var(--text-secondary)]">
-              {showDate ? `${formatShortIcelandicDate(m.dateKey)} · ` : ''}
-              {formatTimeOfDay(m.createdAt)}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setDeleteTarget({ kind: 'mood', id: m.id });
-            }}
-            aria-label="Eyða líðan"
-            className="rounded-lg p-1.5 text-[var(--text-secondary)] opacity-70 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] hover:opacity-100"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+        <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+          <span>
+            {showDate ? `${formatShortIcelandicDate(m.dateKey)} · ` : ''}
+            {formatTimeOfDay(m.createdAt)}
+          </span>
+          <span>Líðan</span>
         </div>
 
-        <div className="mt-2.5">
-          <EmotionPills emotions={m.emotions} max={4} />
-        </div>
+        <EmotionPills
+          emotions={m.emotions}
+          max={4}
+          hideIntensity={gentleView}
+        />
 
         {m.note.trim() && (
-          <p className="mt-2 line-clamp-2 text-sm text-[var(--text-secondary)]">
+          <p className="privacy-text line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
             {m.note}
           </p>
         )}
-      </div>
+      </button>
     );
   };
 
@@ -262,9 +217,20 @@ export function HomePage({
     if (entries.length === 0) return null;
     return (
       <section className="space-y-2.5">
-        <h2 className="px-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-          {title}
-        </h2>
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            {title}
+          </h2>
+          {title === 'Í dag' && (
+            <button
+              type="button"
+              onClick={onOpenCalendar}
+              className="text-xs font-medium text-[var(--accent)] hover:underline"
+            >
+              Allt dagatal ›
+            </button>
+          )}
+        </div>
         <div className="space-y-2.5">
           {entries.map((item) => renderEntryCard(item, showDate))}
         </div>
@@ -273,7 +239,6 @@ export function HomePage({
   };
 
   const hasAnyHistory =
-    grouped.incomplete.length > 0 ||
     grouped.today.length > 0 ||
     grouped.yesterday.length > 0 ||
     grouped.thisWeek.length > 0 ||
@@ -281,18 +246,36 @@ export function HomePage({
     grouped.older.length > 0;
 
   return (
-    <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-5">
-      {/* Header */}
-      <header className="flex items-center justify-between gap-3">
+    <div className="page-shell mx-auto max-w-2xl space-y-6 px-4 pt-5">
+      {/* Editorial Header */}
+      <header className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            HAMpa
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Hugsanaskrá, líðan og heilsa
+          <p className="text-xs font-medium text-[var(--text-secondary)]">
+            {formatIcelandicDate(todayKey)}
           </p>
+          <h1 className="font-editorial mt-0.5 text-[28px] font-normal leading-tight text-[var(--text-primary)]">
+            {getGreeting()}
+          </h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 pt-1">
+          <button
+            type="button"
+            onClick={() => void handleTogglePrivacy()}
+            aria-label={privacyBlur ? 'Slökkva á næðisham' : 'Kveikja á næðisham'}
+            title={privacyBlur ? 'Næðishamur virkur' : 'Næðishamur'}
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
+              privacyBlur
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {privacyBlur ? (
+              <EyeOff className="h-[18px] w-[18px]" />
+            ) : (
+              <Eye className="h-[18px] w-[18px]" />
+            )}
+          </button>
+
           {syncReady && (
             <button
               type="button"
@@ -306,87 +289,33 @@ export function HomePage({
                     ? `Síðast samstillt: ${formatTimeOfDay(settings.github.lastSyncedAt)}`
                     : 'Samstilla við GitHub'
               }
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                 settings.github?.lastSyncError
-                  ? 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)]'
-                  : 'bg-[var(--bg-surface)] text-[var(--accent)] hover:bg-[var(--bg-subtle)]'
+                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                  : 'text-[var(--accent)] hover:bg-[var(--bg-subtle)]'
               }`}
             >
               {syncing ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
+                <RefreshCw className="h-[18px] w-[18px] animate-spin" />
               ) : (
-                <Cloud className="h-4 w-4" />
+                <Cloud className="h-[18px] w-[18px]" />
               )}
-              <span className="hidden sm:inline">
-                {syncing ? 'Samstilli...' : 'Samstilla'}
-              </span>
             </button>
           )}
+
           <button
             type="button"
             onClick={onOpenSettings}
             aria-label="Stillingar"
-            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
           >
-            <Settings className="h-5 w-5" />
+            <Settings className="h-[18px] w-[18px]" />
           </button>
         </div>
       </header>
 
-      {/* Yfirlit dagsins card */}
-      {latestSummary && (
-        <section className="space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--accent)]">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>
-                Yfirlit dagsins ·{' '}
-                {latestSummary.type === 'morning' ? 'Morgunn' : 'Kvöld'} (
-                {formatShortIcelandicDate(latestSummary.dateKey)})
-              </span>
-            </div>
-            {latestSummary.bodyMarkdown && (
-              <button
-                type="button"
-                onClick={() => setSummaryExpanded((v) => !v)}
-                className="text-xs font-semibold text-[var(--accent)] hover:underline"
-              >
-                {summaryExpanded ? 'Fela' : 'Lesa meira'}
-              </button>
-            )}
-          </div>
-          <p className="text-sm font-bold text-[var(--text-primary)]">
-            {latestSummary.headline}
-          </p>
-          {latestSummary.evaluation && (
-            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-              {latestSummary.evaluation}
-            </p>
-          )}
-          {latestSummary.recommendations &&
-            latestSummary.recommendations.length > 0 && (
-              <ul className="space-y-1 pt-1 text-xs text-[var(--text-primary)]">
-                {latestSummary.recommendations.map((rec, i) => (
-                  <li key={i} className="flex gap-1.5">
-                    <span className="text-[var(--accent)]">•</span>
-                    <span>{rec}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          {summaryExpanded && latestSummary.bodyMarkdown && (
-            <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[var(--bg-page)] p-3 text-xs leading-relaxed text-[var(--text-primary)]">
-              {latestSummary.bodyMarkdown}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 7-day Week Strip */}
-      <section
-        aria-label="Vika"
-        className="grid grid-cols-7 gap-1 rounded-2xl border bg-[var(--bg-surface)] px-2 py-3"
-      >
+      {/* Borderless 7-day Week Ring Strip */}
+      <section aria-label="Vika" className="grid grid-cols-7 gap-1 px-0.5">
         {weekKeys.map((dk, idx) => {
           const isFuture = dk > todayKey;
           const isToday = dk === todayKey;
@@ -399,12 +328,12 @@ export function HomePage({
               disabled={isFuture}
               aria-label={formatIcelandicDate(dk)}
               onClick={() => onOpenDayView(dk)}
-              className={`flex flex-col items-center gap-1 rounded-xl py-1 transition-colors ${
-                isFuture ? 'opacity-35' : 'hover:bg-[var(--bg-subtle)]'
+              className={`flex flex-col items-center gap-1 rounded-2xl py-1 transition-opacity ${
+                isFuture ? 'opacity-35' : 'hover:opacity-80'
               }`}
             >
               <span
-                className={`text-[10px] font-semibold ${
+                className={`text-xs font-medium ${
                   isToday ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
@@ -413,13 +342,13 @@ export function HomePage({
               <DayEmotionRing
                 segments={segments}
                 dayNumber={parseDateKey(dk).getDate()}
-                size={36}
+                size={38}
                 isToday={isToday}
                 muted={isFuture}
               />
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  hasDiary ? 'bg-[var(--accent)]' : 'bg-transparent'
+                  hasDiary ? 'bg-[var(--accent)] opacity-75' : 'bg-transparent'
                 }`}
                 aria-hidden="true"
               />
@@ -428,124 +357,83 @@ export function HomePage({
         })}
       </section>
 
-      {/* Primary Action CTAs */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={onNewThoughtRecord}
-          className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 py-3 text-sm font-semibold text-[var(--accent-text)] shadow-sm transition-colors hover:bg-[var(--accent-hover)]"
-        >
-          <Plus className="h-5 w-5" />
-          <span>Ný hugsanaskráning</span>
-        </button>
-        <button
-          type="button"
-          onClick={onNewQuickMood}
-          className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl border bg-[var(--bg-surface)] px-4 py-3 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
-        >
-          <Smile className="h-5 w-5 text-[var(--accent)]" />
-          <span>Skrá líðan</span>
-        </button>
-      </div>
-
-      {/* Incomplete records pinned at top */}
-      {grouped.incomplete.length > 0 && (
-        <section
-          aria-label="Ókláraðar skráningar"
-          className="space-y-2.5 rounded-2xl border p-4"
-          style={{
-            backgroundColor: 'var(--warning-bg)',
-            borderColor: 'var(--warning-border)',
-          }}
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertCircle
-              className="mt-0.5 h-5 w-5 shrink-0"
-              style={{ color: 'var(--warning-text)' }}
-            />
-            <div>
-              <h2
-                className="text-sm font-bold"
-                style={{ color: 'var(--warning-text)' }}
-              >
-                Óklárað ({grouped.incomplete.length})
-              </h2>
-              <p
-                className="text-xs leading-relaxed"
-                style={{ color: 'var(--warning-text)' }}
-              >
-                Þessar skráningar bíða endurmats — best er að endurmeta hugsanir
-                sem fyrst á meðan aðstæðurnar eru ferskar.
-              </p>
-            </div>
+      {/* Calm Hero Card: Yfirlit dagsins */}
+      {latestSummary && (
+        <section className="hampa-card space-y-2 rounded-[24px] p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>
+                Yfirlit dagsins ·{' '}
+                {latestSummary.type === 'morning' ? 'Morgunn' : 'Kvöld'} (
+                {formatShortIcelandicDate(latestSummary.dateKey)})
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSummaryOpen(true)}
+              className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] hover:underline"
+            >
+              Lesa meira ›
+            </button>
           </div>
-
-          <div className="space-y-2.5">
-            {grouped.incomplete.map((r) => (
-              <div
-                key={r.id}
-                onClick={() => onOpenThoughtRecordEdit(r.id, 4)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenThoughtRecordEdit(r.id, 4);
-                  }
-                }}
-                className="cursor-pointer rounded-xl border bg-[var(--bg-surface)] p-3.5 shadow-2xs transition-colors hover:border-[var(--accent)]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className="text-xs font-semibold"
-                    style={{ color: 'var(--warning-text)' }}
-                  >
-                    {formatRelativeAge(r.createdAt)} ·{' '}
-                    {formatShortIcelandicDate(r.dateKey)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteTarget({ kind: 'thought', id: r.id });
-                    }}
-                    aria-label="Eyða ókláraðri skráningu"
-                    className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {r.situation.title?.trim() && (
-                  <p className="mt-1.5 text-sm font-bold text-[var(--text-primary)]">
-                    {r.situation.title}
-                  </p>
-                )}
-                <p className="mt-1 line-clamp-2 text-sm text-[var(--text-primary)]">
-                  {r.situation.description}
-                </p>
-
-                <div className="mt-3 flex items-center justify-between gap-2">
-                  <EmotionPills
-                    emotions={r.emotions.map((em) => ({
-                      id: em.id,
-                      emotionId: em.emotionId,
-                      intensity: em.intensityBefore,
-                    }))}
-                    max={4}
-                  />
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)]">
-                    <span>Endurmeta</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <h2 className="font-editorial text-lg font-normal leading-snug text-[var(--text-primary)]">
+            {latestSummary.headline}
+          </h2>
+          {latestSummary.evaluation && !gentleView && (
+            <p className="line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {latestSummary.evaluation}
+            </p>
+          )}
+          {gentleView && (
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              Mjúk sýn er virk — hlustaðu á eigin líðan í dag áður en þú skoðar
+              nákvæmar tölur.
+            </p>
+          )}
         </section>
       )}
 
-      {/* Time-grouped previous records */}
+      {/* Slim Pending Reappraisal Strip */}
+      {grouped.incomplete.length > 0 && (
+        <button
+          type="button"
+          onClick={handleOpenPending}
+          className="flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-opacity hover:opacity-90"
+          style={{
+            backgroundColor: 'var(--warning-bg)',
+            borderColor: 'var(--warning-border)',
+            color: 'var(--warning-text)',
+          }}
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-semibold">
+              {grouped.incomplete.length === 1
+                ? '1 hugsanaskráning bíður endurmats'
+                : `${grouped.incomplete.length} hugsanaskráningar bíða endurmats`}
+            </div>
+            <div className="privacy-text mt-0.5 truncate text-xs opacity-85">
+              {grouped.incomplete[0].situation.title?.trim() ||
+                grouped.incomplete[0].situation.description}
+            </div>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)]">
+            Endurmeta
+            <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      )}
+
+      {/* Integrated Today's Diary Card */}
+      <DiaryEditorCard
+        key={todayKey}
+        dateKey={todayKey}
+        title="Dagbók dagsins"
+        onOpenSettings={onOpenSettings}
+        compact
+      />
+
+      {/* Clean Recent Entries Timeline */}
       {hasAnyHistory ? (
         <div className="space-y-5">
           {renderSection('Í dag', grouped.today, false)}
@@ -558,9 +446,9 @@ export function HomePage({
               <button
                 type="button"
                 onClick={() => setShowOlder((v) => !v)}
-                className="flex min-h-[44px] w-full items-center justify-between rounded-xl border bg-[var(--bg-surface)] px-4 text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                className="hampa-card flex min-h-[44px] w-full items-center justify-between rounded-2xl px-4 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
-                <span>Sýna eldri ({grouped.older.length})</span>
+                <span>Eldri skráningar ({grouped.older.length})</span>
                 <ChevronDown
                   className={`h-4 w-4 transition-transform ${showOlder ? 'rotate-180' : ''}`}
                 />
@@ -574,25 +462,85 @@ export function HomePage({
           )}
         </div>
       ) : (
-        <div className="rounded-2xl border border-dashed bg-[var(--bg-surface)]/60 px-6 py-10 text-center">
-          <p className="text-base font-semibold text-[var(--text-primary)]">
+        <div className="hampa-card rounded-[24px] px-6 py-8 text-center">
+          <p className="font-editorial text-lg text-[var(--text-primary)]">
             Velkomin(n) í HAMpa
           </p>
-          <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-            Hér birtast hugsanaskráningar og líðanarskráningar þínar.
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+            Notaðu (+) hnappinn neðst til að skrá líðan, hugsun eða minningu.
           </p>
         </div>
       )}
 
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Eyða skráningu?"
-        description="Ertu viss um að þú viljir eyða þessari skráningu? Þessu er ekki hægt að afturkalla."
-        confirmLabel="Eyða"
-        danger
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
+      {/* Summary Detail BottomSheet */}
+      <BottomSheet
+        open={summaryOpen && Boolean(latestSummary)}
+        onClose={() => setSummaryOpen(false)}
+        title={latestSummary?.headline}
+        subtitle={
+          latestSummary
+            ? `Yfirlit dagsins · ${latestSummary.type === 'morning' ? 'Morgunn' : 'Kvöld'} (${formatShortIcelandicDate(latestSummary.dateKey)})`
+            : undefined
+        }
+      >
+        {latestSummary && (
+          <div className="space-y-4">
+            {latestSummary.evaluation && (
+              <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
+                {latestSummary.evaluation}
+              </p>
+            )}
+            {latestSummary.recommendations &&
+              latestSummary.recommendations.length > 0 && (
+                <ul className="space-y-2 text-sm text-[var(--text-primary)]">
+                  {latestSummary.recommendations.map((rec, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="text-[var(--accent)]">•</span>
+                      <span>{rec}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            {latestSummary.bodyMarkdown && (
+              <div className="whitespace-pre-wrap rounded-2xl bg-[var(--bg-page)] p-4 text-xs leading-relaxed text-[var(--text-primary)]">
+                {latestSummary.bodyMarkdown}
+              </div>
+            )}
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Pending Reappraisals List Sheet */}
+      <BottomSheet
+        open={pendingSheetOpen}
+        onClose={() => setPendingSheetOpen(false)}
+        title="Bíða endurmats"
+        subtitle="Veldu skráningu til að halda áfram"
+      >
+        <div className="divide-y">
+          {grouped.incomplete.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => {
+                setPendingSheetOpen(false);
+                onOpenThoughtRecordEdit(r.id, 4);
+              }}
+              className="flex w-full items-center justify-between gap-3 py-3 text-left transition-opacity hover:opacity-80"
+            >
+              <div className="min-w-0">
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {formatShortIcelandicDate(r.dateKey)} · {formatTimeOfDay(r.createdAt)}
+                </div>
+                <div className="privacy-text mt-0.5 truncate text-sm font-medium text-[var(--text-primary)]">
+                  {r.situation.title?.trim() || r.situation.description}
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
     </div>
   );
 }

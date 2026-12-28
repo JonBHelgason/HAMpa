@@ -13,6 +13,7 @@ import {
 } from '../../domain/dates';
 
 export type HealthTimeframe = '7d' | '30d' | '90d' | '1y' | '6y';
+export type HealthKpiMetric = 'sleepHrs' | 'hrvMs' | 'steps' | 'weightKg';
 
 export interface AggregatedPoint {
   key: string;
@@ -257,24 +258,70 @@ export function findMilestoneX(
   return null;
 }
 
-type GarminMetricKey = 'sleepHrs' | 'hrvMs' | 'bbHigh' | 'sleepScore';
-type MoodMetricKey = 'moodAvg' | 'energyAvg' | 'interestAvg';
-
-const GARMIN_META: Record<
-  GarminMetricKey,
-  { label: string; color: string; unit: string; min?: number; max?: number }
+const KPI_META: Record<
+  HealthKpiMetric,
+  { title: string; unit: string; chartLabel: string; format: (v: number) => string; axisFormat: (v: number) => string }
 > = {
-  sleepHrs: { label: 'Svefn (klst.)', color: '#3b82f6', unit: 'klst.', min: 3, max: 11 },
-  hrvMs: { label: 'HRV (ms)', color: '#8b5cf6', unit: 'ms' },
-  bbHigh: { label: 'Body Battery', color: '#0ea5e9', unit: '', min: 0, max: 100 },
-  sleepScore: { label: 'Svefnstig', color: '#6366f1', unit: '', min: 0, max: 100 },
+  sleepHrs: {
+    title: 'Svefn',
+    unit: 'klst.',
+    chartLabel: 'Svefn (klst.)',
+    format: (v) => `${v.toFixed(1).replace('.', ',')} klst.`,
+    axisFormat: (v) => v.toFixed(1).replace('.', ','),
+  },
+  hrvMs: {
+    title: 'HRV',
+    unit: 'ms',
+    chartLabel: 'HRV (ms)',
+    format: (v) => `${Math.round(v)} ms`,
+    axisFormat: (v) => `${Math.round(v)}`,
+  },
+  steps: {
+    title: 'Skref',
+    unit: 'skr.',
+    chartLabel: 'Skref',
+    format: (v) => Math.round(v).toLocaleString('is-IS'),
+    axisFormat: (v) => `${Math.round(v / 1000)}k`,
+  },
+  weightKg: {
+    title: 'Þyngd',
+    unit: 'kg',
+    chartLabel: 'Þyngd (kg)',
+    format: (v) => `${v.toFixed(1).replace('.', ',')} kg`,
+    axisFormat: (v) => `${Math.round(v)}`,
+  },
 };
 
-const MOOD_META: Record<MoodMetricKey, { label: string; color: string }> = {
-  moodAvg: { label: 'Líðan (1–5)', color: '#496a59' },
-  energyAvg: { label: 'Orka (1–5)', color: '#d97706' },
-  interestAvg: { label: 'Áhugi/gleði (1–5)', color: '#e11d48' },
-};
+function Sparkline({ values }: { values: number[] }) {
+  if (values.length < 2) {
+    return <div className="h-6 w-full" aria-hidden="true" />;
+  }
+  const w = 112;
+  const h = 24;
+  const pad = 2.5;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values
+    .map((v, i) => {
+      const x = pad + (i / (values.length - 1)) * (w - pad * 2);
+      const y = h - pad - ((v - min) / span) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="h-6 w-full overflow-visible" aria-hidden="true">
+      <polyline
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={pts}
+      />
+    </svg>
+  );
+}
 
 interface HealthChartsProps {
   timeframe: HealthTimeframe;
@@ -282,6 +329,9 @@ interface HealthChartsProps {
   weights: WeightEntry[];
   diaryEntries: DiaryEntry[];
   milestones?: HealthMilestone[];
+  gentleView?: boolean;
+  selectedMetric?: HealthKpiMetric;
+  onSelectMetric?: (metric: HealthKpiMetric) => void;
 }
 
 export function HealthCharts({
@@ -289,578 +339,561 @@ export function HealthCharts({
   garmin,
   weights,
   diaryEntries,
-  milestones = [],
+  milestones,
+  gentleView = false,
+  selectedMetric: controlledMetric,
+  onSelectMetric,
 }: HealthChartsProps) {
-  const [garminMetric, setGarminMetric] = useState<GarminMetricKey>('sleepHrs');
-  const [moodMetric, setMoodMetric] = useState<MoodMetricKey>('moodAvg');
-  const [activeIdx1, setActiveIdx1] = useState<number | null>(null);
-  const [activeIdx2, setActiveIdx2] = useState<number | null>(null);
-  const clipId1 = useId().replace(/:/g, '');
-  const clipId2 = useId().replace(/:/g, '');
+  const [internalMetric, setInternalMetric] = useState<HealthKpiMetric>('sleepHrs');
+  const activeMetric = controlledMetric ?? internalMetric;
+  const setActiveMetric = (m: HealthKpiMetric) => {
+    setInternalMetric(m);
+    onSelectMetric?.(m);
+  };
 
-  useEffect(() => {
-    setActiveIdx1(null);
-    setActiveIdx2(null);
-  }, [timeframe]);
+  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const clipTopId = useId().replace(/:/g, '');
+  const clipBotId = useId().replace(/:/g, '');
 
   const series = useMemo(
     () => buildHealthSeries(timeframe, garmin, weights, diaryEntries),
     [timeframe, garmin, weights, diaryEntries],
   );
 
-  const W = 560;
-  const H = 216;
-  const PAD = { top: 28, right: 38, bottom: 26, left: 38 };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-
-  const xFor = (i: number) =>
-    series.length <= 1
-      ? PAD.left + plotW / 2
-      : PAD.left + (i / (series.length - 1)) * plotW;
-
-  // Chart 1 calculations
-  const gMeta = GARMIN_META[garminMetric];
-  const mMeta = MOOD_META[moodMetric];
-  const gVals = series
-    .map((p) => p[garminMetric])
-    .filter((v): v is number => typeof v === 'number');
-  const rawMin = gVals.length ? Math.min(...gVals) : 0;
-  const rawMax = gVals.length ? Math.max(...gVals) : 100;
-  const gMin =
-    garminMetric === 'sleepHrs'
-      ? Math.min(gMeta.min ?? 3, Math.max(0, Math.floor(rawMin)))
-      : (gMeta.min ?? (gVals.length ? Math.floor(rawMin * 0.9) : 0));
-  const gMax =
-    garminMetric === 'sleepHrs'
-      ? Math.max(gMeta.max ?? 11, Math.min(16, Math.ceil(rawMax)))
-      : (gMeta.max ?? (gVals.length ? Math.ceil(rawMax * 1.1) : 100));
-  const gSpan = Math.max(1, gMax - gMin);
-
-  const clampY = (y: number) => Math.max(PAD.top, Math.min(PAD.top + plotH, y));
-  const yGarmin = (v: number) =>
-    clampY(PAD.top + plotH - ((v - gMin) / gSpan) * plotH);
-  const yMood = (v: number) =>
-    clampY(PAD.top + plotH - ((v - 1) / 4) * plotH);
-
-  const garminPath = buildLinePath(
-    series.map((p, i) => {
-      const val = p[garminMetric];
-      return typeof val === 'number' ? { x: xFor(i), y: yGarmin(val) } : null;
-    }),
-  );
-  const moodPath = buildLinePath(
-    series.map((p, i) => {
-      const val = p[moodMetric];
-      return typeof val === 'number' ? { x: xFor(i), y: yMood(val) } : null;
-    }),
+  const baseline30 = useMemo(
+    () => buildHealthSeries('30d', garmin, weights, diaryEntries),
+    [garmin, weights, diaryEntries],
   );
 
-  // Chart 2 calculations (steps + weight)
-  const stepVals = series
-    .map((p) => p.steps)
-    .filter((v): v is number => typeof v === 'number');
-  const stepMax = stepVals.length ? Math.max(6000, Math.max(...stepVals) * 1.15) : 10000;
+  useEffect(() => {
+    setActiveIdx(null);
+  }, [timeframe, activeMetric]);
 
-  const weightVals = series
-    .map((p) => p.weightKg)
-    .filter((v): v is number => typeof v === 'number');
-  const wMin = weightVals.length ? Math.floor(Math.min(...weightVals) - 2) : 80;
-  const wMax = weightVals.length ? Math.ceil(Math.max(...weightVals) + 2) : 120;
-  const wSpan = Math.max(1, wMax - wMin);
+  const computeKpi = (metric: HealthKpiMetric) => {
+    const vals = series
+      .map((p) => p[metric])
+      .filter((v): v is number => typeof v === 'number');
+    const baseVals = baseline30
+      .map((p) => p[metric])
+      .filter((v): v is number => typeof v === 'number');
+    const baseAvg = mean(baseVals);
+    const periodAvg = mean(vals);
 
-  const yWeight = (v: number) =>
-    clampY(PAD.top + plotH - ((v - wMin) / wSpan) * plotH);
-  const weightPath = buildLinePath(
-    series.map((p, i) =>
-      typeof p.weightKg === 'number'
-        ? { x: xFor(i), y: yWeight(p.weightKg) }
-        : null,
-    ),
-  );
-
-  const visibleMilestones = useMemo(() => {
-    const items = milestones
-      .map((m) => ({
-        milestone: m,
-        x: findMilestoneX(series, m.dateKey, xFor),
-      }))
-      .filter(
-        (item): item is { milestone: HealthMilestone; x: number } =>
-          item.x !== null,
-      )
-      .sort((a, b) => a.x - b.x);
-
-    return items.map((item, idx) => {
-      const prev = items[idx - 1];
-      const stagger = prev && item.x - prev.x < 95 ? (idx % 2 === 1 ? 11 : 0) : 0;
+    if (metric === 'weightKg') {
+      const latest = vals.length > 0 ? vals[vals.length - 1] : null;
+      const first = vals.length > 1 ? vals[0] : null;
+      const diff = latest !== null && first !== null ? latest - first : null;
       return {
-        ...item,
-        labelY: PAD.top - 6 - stagger,
+        value: latest,
+        baseline: baseAvg,
+        deltaLabel:
+          diff !== null
+            ? `${diff > 0 ? '+' : ''}${diff.toFixed(1).replace('.', ',')} kg á tímabili`
+            : vals.length === 1
+              ? '1 vigtun skráð'
+              : 'Engin gögn enn',
+        trend: diff !== null ? (diff <= 0 ? 'down' : 'up') : null,
+        spark: vals.slice(-16),
       };
-    });
-  }, [milestones, series]);
+    }
 
-  const barWidth =
-    series.length > 0 ? Math.max(2, Math.min(18, (plotW / series.length) * 0.65)) : 8;
+    const diffFromBase =
+      periodAvg !== null && baseAvg !== null ? periodAvg - baseAvg : null;
+    let deltaLabel = 'Engin gögn enn';
+    if (periodAvg !== null) {
+      if (timeframe === '30d' || diffFromBase === null || Math.abs(diffFromBase) < 0.05) {
+        deltaLabel = `Grunngildi: ${KPI_META[metric].format(baseAvg ?? periodAvg)}`;
+      } else {
+        const sign = diffFromBase > 0 ? '+' : '';
+        const formatted =
+          metric === 'steps'
+            ? `${sign}${Math.round(diffFromBase).toLocaleString('is-IS')}`
+            : metric === 'hrvMs'
+              ? `${sign}${Math.round(diffFromBase)} ms`
+              : `${sign}${diffFromBase.toFixed(1).replace('.', ',')}`;
+        deltaLabel = `${formatted} vs. 30d`;
+      }
+    }
 
-  const labelIndices = useMemo(() => {
-    if (series.length <= 5) return series.map((_, i) => i);
-    const idxs: number[] = [];
-    const step = Math.max(1, Math.floor((series.length - 1) / 4));
-    for (let i = 0; i < series.length; i += step) idxs.push(i);
-    if (idxs[idxs.length - 1] !== series.length - 1) idxs.push(series.length - 1);
-    return idxs;
-  }, [series]);
-
-  const active1 =
-    activeIdx1 !== null && activeIdx1 < series.length
-      ? series[activeIdx1]
-      : series[series.length - 1];
-  const active2 =
-    activeIdx2 !== null && activeIdx2 < series.length
-      ? series[activeIdx2]
-      : series[series.length - 1];
-
-  const avgSteps = mean(stepVals);
-  const latestWeight = weightVals.length > 0 ? weightVals[weightVals.length - 1] : null;
-  const firstWeight = weightVals.length > 0 ? weightVals[0] : null;
-  const weightDiff =
-    latestWeight !== null && firstWeight !== null
-      ? Math.round((latestWeight - firstWeight) * 10) / 10
-      : null;
+    return {
+      value: periodAvg,
+      baseline: baseAvg,
+      deltaLabel,
+      trend: diffFromBase !== null ? (diffFromBase >= 0 ? 'up' : 'down') : null,
+      spark: vals.slice(-16),
+    };
+  };
 
   if (series.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed bg-[var(--bg-surface)] p-6 text-center text-sm text-[var(--text-secondary)]">
-        Engin heilsugögn á þessu tímabili. Tengdu GitHub í Stillingum til að sækja Garmin- og þyngdargögn.
+      <div className="hampa-card rounded-[24px] p-6 text-center text-xs text-[var(--text-secondary)]">
+        Engin heilsugögn fundust fyrir valið tímabil. Samstilltu Garmin eða skráðu
+        dagbók og þyngd til að sjá þróun.
       </div>
     );
   }
 
+  const W = 400;
+  const H1 = 138;
+  const H2 = 112;
+  const PAD = { top: 20, right: 16, bottom: 20, left: 38 };
+  const plotW = W - PAD.left - PAD.right;
+  const plotH1 = H1 - PAD.top - PAD.bottom;
+  const plotH2 = H2 - PAD.top - PAD.bottom;
+
+  const xFor = (i: number) =>
+    series.length <= 1 ? PAD.left + plotW / 2 : PAD.left + (i / (series.length - 1)) * plotW;
+
+  const labelIndices =
+    series.length <= 5
+      ? series.map((_, i) => i)
+      : [
+          0,
+          Math.floor((series.length - 1) * 0.33),
+          Math.floor((series.length - 1) * 0.66),
+          series.length - 1,
+        ];
+
+  // Top panel calculations
+  const meta = KPI_META[activeMetric];
+  const activeVals = series
+    .map((p) => p[activeMetric])
+    .filter((v): v is number => typeof v === 'number');
+  const activeKpi = computeKpi(activeMetric);
+
+  let topMin = 0;
+  let topMax = 10;
+  if (activeVals.length > 0) {
+    const rawMin = Math.min(...activeVals, activeKpi.baseline ?? activeVals[0]);
+    const rawMax = Math.max(...activeVals, activeKpi.baseline ?? activeVals[0]);
+    if (activeMetric === 'steps') {
+      topMin = 0;
+      topMax = Math.max(4000, Math.ceil((rawMax * 1.12) / 2000) * 2000);
+    } else if (activeMetric === 'sleepHrs') {
+      topMin = Math.max(0, Math.floor(rawMin - 0.8));
+      topMax = Math.ceil(rawMax + 0.8);
+    } else {
+      const margin = Math.max(1, (rawMax - rawMin) * 0.22);
+      topMin = Math.floor(rawMin - margin);
+      topMax = Math.ceil(rawMax + margin);
+    }
+  }
+  const topSpan = Math.max(0.1, topMax - topMin);
+  const yTop = (v: number) => PAD.top + plotH1 - ((v - topMin) / topSpan) * plotH1;
+
+  const topPath = buildLinePath(
+    series.map((p, i) => {
+      const v = p[activeMetric];
+      return typeof v === 'number' ? { x: xFor(i), y: yTop(v) } : null;
+    }),
+  );
+
+  // Mood bottom panel calculations
+  const yMood = (v: number) => PAD.top + plotH2 - ((v - 1) / 4) * plotH2;
+  const moodPath = buildLinePath(
+    series.map((p, i) =>
+      typeof p.moodAvg === 'number' ? { x: xFor(i), y: yMood(p.moodAvg) } : null,
+    ),
+  );
+
+  // Milestones
+  const visibleMilestones = (milestones ?? [])
+    .map((m) => {
+      const x = findMilestoneX(series, m.dateKey, xFor);
+      return x !== null ? { milestone: m, x } : null;
+    })
+    .filter((item): item is { milestone: HealthMilestone; x: number } => item !== null)
+    .sort((a, b) => a.x - b.x)
+    .map((item, idx) => ({ ...item, labelY: idx % 2 === 0 ? 11 : 21 }));
+
+  const activePoint = activeIdx !== null ? series[activeIdx] : null;
+  const sliceW = series.length <= 1 ? plotW : plotW / (series.length - 1);
+  const barWidth = Math.max(2, Math.min(18, (plotW / Math.max(1, series.length)) * 0.6));
+
+  // Background shading for days with >= 7,500 steps in mood panel
+  const shadeSteps = activeMetric === 'steps' || activeMetric === 'sleepHrs';
+
   return (
     <div className="space-y-4">
-      {/* Chart 1: Sleep/HRV/BB vs Mood/Energy/Interest */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
+      {/* 2x2 Interactive KPI Cards */}
+      <div className="grid grid-cols-2 gap-3">
+        {(['sleepHrs', 'hrvMs', 'steps', 'weightKg'] as HealthKpiMetric[]).map(
+          (metric) => {
+            const kpi = computeKpi(metric);
+            const selected = activeMetric === metric;
+            return (
+              <button
+                key={metric}
+                type="button"
+                onClick={() => setActiveMetric(metric)}
+                className={`hampa-card space-y-1.5 rounded-[22px] p-4 text-left transition-all ${
+                  selected ? 'ring-1.5 ring-[var(--accent)]' : 'hover:opacity-90'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    {KPI_META[metric].title}
+                  </span>
+                  {!gentleView && kpi.trend && (
+                    <span className="text-xs font-semibold text-[var(--accent)]">
+                      {kpi.trend === 'up' ? '↗' : '↘'}
+                    </span>
+                  )}
+                </div>
+                <div className="text-lg font-bold tabular-nums text-[var(--text-primary)]">
+                  {gentleView
+                    ? kpi.value !== null
+                      ? 'Í jafnvægi'
+                      : '–'
+                    : kpi.value !== null
+                      ? KPI_META[metric].format(kpi.value)
+                      : '–'}
+                </div>
+                <Sparkline values={kpi.spark} />
+                <div className="truncate text-[11px] text-[var(--text-secondary)]">
+                  {gentleView ? '7d þróun í baksýn' : kpi.deltaLabel}
+                </div>
+              </button>
+            );
+          },
+        )}
+      </div>
+
+      {/* Synced Small Multiples (NO dual-axis) */}
+      <section className="hampa-card space-y-3 rounded-[24px] p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Svefn / endurheimt vs. líðan
-          </h2>
-          {active1 && (
-            <div className="text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
-              {active1.label}:{' '}
-              <span style={{ color: gMeta.color }} className="font-semibold">
-                {typeof active1[garminMetric] === 'number'
-                  ? `${active1[garminMetric]!.toFixed(garminMetric === 'sleepHrs' ? 1 : 0)}${gMeta.unit ? ` ${gMeta.unit}` : ''}`
-                  : '–'}
-              </span>
-              {' · '}
-              <span style={{ color: mMeta.color }} className="font-semibold">
-                {typeof active1[moodMetric] === 'number'
-                  ? `${active1[moodMetric]!.toFixed(1)}/5`
-                  : '–'}
-              </span>
-            </div>
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Samstillt þróun
+            </h2>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {activePoint
+                ? `${activePoint.label} · ${meta.title}: ${
+                    typeof activePoint[activeMetric] === 'number'
+                      ? meta.format(activePoint[activeMetric] as number)
+                      : '–'
+                  } · Líðan: ${
+                    typeof activePoint.moodAvg === 'number'
+                      ? `${activePoint.moodAvg.toFixed(1).replace('.', ',')}/5`
+                      : '–'
+                  }`
+                : 'Sameiginlegur tímaás · snertu graf til að skoða dag'}
+            </p>
+          </div>
+          {!gentleView && activeKpi.baseline !== null && (
+            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+              Grunngildi: {meta.format(activeKpi.baseline)}
+            </span>
           )}
         </div>
 
-        {/* Toggle chips */}
-        <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(GARMIN_META) as GarminMetricKey[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setGarminMetric(key)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                garminMetric === key
-                  ? 'border-transparent text-white'
-                  : 'bg-[var(--bg-page)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              style={
-                garminMetric === key
-                  ? { backgroundColor: GARMIN_META[key].color }
-                  : undefined
-              }
-            >
-              {GARMIN_META[key].label}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(MOOD_META) as MoodMetricKey[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setMoodMetric(key)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                moodMetric === key
-                  ? 'border-transparent text-white'
-                  : 'bg-[var(--bg-page)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              style={
-                moodMetric === key
-                  ? { backgroundColor: MOOD_META[key].color }
-                  : undefined
-              }
-            >
-              {MOOD_META[key].label}
-            </button>
-          ))}
-        </div>
-
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="h-auto w-full touch-pan-y select-none"
-          role="img"
-          aria-label="Línurit yfir svefn og endurheimt samanborið við líðan"
-          onMouseLeave={() => setActiveIdx1(null)}
-        >
-          <defs>
-            <clipPath id={clipId1}>
-              <rect x={PAD.left} y={PAD.top - 4} width={plotW} height={plotH + 8} />
-            </clipPath>
-          </defs>
-
-          {/* Horizontal gridlines */}
-          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-            const y = PAD.top + plotH * (1 - t);
-            const leftVal = gMin + gSpan * t;
-            const rightVal = 1 + 4 * t;
-            return (
-              <g key={t}>
-                <line
-                  x1={PAD.left}
-                  y1={y}
-                  x2={W - PAD.right}
-                  y2={y}
-                  stroke="var(--border)"
-                  strokeDasharray="2 3"
-                  strokeWidth={1}
-                />
-                <text
-                  x={PAD.left - 6}
-                  y={y + 3}
-                  textAnchor="end"
-                  fontSize="10"
-                  fill={gMeta.color}
-                >
-                  {garminMetric === 'sleepHrs' ? leftVal.toFixed(1) : Math.round(leftVal)}
-                </text>
-                <text
-                  x={W - PAD.right + 6}
-                  y={y + 3}
-                  textAnchor="start"
-                  fontSize="10"
-                  fill={mMeta.color}
-                >
-                  {rightVal.toFixed(0)}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* Milestone lines */}
-          {visibleMilestones.map(({ milestone, x, labelY }) => (
-            <g key={`${milestone.dateKey}-${milestone.label}`}>
-              <line
-                x1={x}
-                y1={PAD.top}
-                x2={x}
-                y2={PAD.top + plotH}
-                stroke="#b45309"
-                strokeDasharray="4 3"
-                strokeWidth={1.5}
-              />
-              <text
-                x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, x))}
-                y={labelY}
-                textAnchor={x > W - 110 ? 'end' : 'start'}
-                fontSize="10"
-                fontWeight="700"
-                fill="#b45309"
-              >
-                {milestone.label}
-              </text>
-            </g>
-          ))}
-
-          {/* Clipped Lines & Points */}
-          <g clipPath={`url(#${clipId1})`}>
-            {garminPath && (
-              <path
-                d={garminPath}
-                fill="none"
-                stroke={gMeta.color}
-                strokeWidth={2.25}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-            )}
-            {moodPath && (
-              <path
-                d={moodPath}
-                fill="none"
-                stroke={mMeta.color}
-                strokeWidth={2.25}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-            )}
-            {series.length <= 35 &&
-              series.map((p, i) => {
-                const x = xFor(i);
-                const gv = p[garminMetric];
-                const mv = p[moodMetric];
-                return (
-                  <g key={p.key}>
-                    {typeof gv === 'number' && (
-                      <circle cx={x} cy={yGarmin(gv)} r={activeIdx1 === i ? 4.5 : 2.5} fill={gMeta.color} />
-                    )}
-                    {typeof mv === 'number' && (
-                      <circle cx={x} cy={yMood(mv)} r={activeIdx1 === i ? 4.5 : 2.5} fill={mMeta.color} />
-                    )}
-                  </g>
-                );
-              })}
-          </g>
-
-          {/* X-axis labels */}
-          {labelIndices.map((idx) => (
-            <text
-              key={series[idx].key}
-              x={xFor(idx)}
-              y={H - 6}
-              textAnchor="middle"
-              fontSize="10"
-              fill="var(--text-secondary)"
-            >
-              {series[idx].label}
-            </text>
-          ))}
-
-          {/* Interactive hit zones */}
-          {series.map((p, i) => {
-            const x = xFor(i);
-            const sliceW = series.length <= 1 ? plotW : plotW / (series.length - 1);
-            return (
-              <rect
-                key={`hit-${p.key}`}
-                x={x - sliceW / 2}
-                y={PAD.top}
-                width={sliceW}
-                height={plotH}
-                fill="transparent"
-                onMouseEnter={() => setActiveIdx1(i)}
-                onClick={() => setActiveIdx1(activeIdx1 === i ? null : i)}
-              />
-            );
-          })}
-        </svg>
-      </section>
-
-      {/* Chart 2: Steps + Weight */}
-      <section className="space-y-3 rounded-2xl border bg-[var(--bg-surface)] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">
-            Skref og þyngd
-          </h2>
-          {active2 && (
-            <div className="text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
-              {active2.label}:{' '}
-              <span className="font-semibold text-[var(--accent)]">
-                {typeof active2.steps === 'number'
-                  ? `${Math.round(active2.steps).toLocaleString('is-IS')} skr.`
-                  : '–'}
-              </span>
-              {' · '}
-              <span className="font-semibold text-[#d97706]">
-                {typeof active2.weightKg === 'number'
-                  ? `${active2.weightKg.toFixed(1)} kg`
-                  : '–'}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Summary KPIs */}
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-xl bg-[var(--bg-page)] p-2">
-            <div className="text-[10px] uppercase tracking-wide text-[var(--text-secondary)]">
-              Meðalskref
-            </div>
-            <div className="text-sm font-bold tabular-nums text-[var(--text-primary)]">
-              {avgSteps !== null ? Math.round(avgSteps).toLocaleString('is-IS') : '–'}
-            </div>
+        {/* Panel 1: Selected Health Metric */}
+        <div>
+          <div className="mb-1 text-xs font-medium text-[var(--text-primary)]">
+            {meta.chartLabel}
           </div>
-          <div className="rounded-xl bg-[var(--bg-page)] p-2">
-            <div className="text-[10px] uppercase tracking-wide text-[var(--text-secondary)]">
-              Nýjasta þyngd
-            </div>
-            <div className="text-sm font-bold tabular-nums text-[var(--text-primary)]">
-              {latestWeight !== null ? `${latestWeight.toFixed(1)} kg` : '–'}
-            </div>
-          </div>
-          <div className="rounded-xl bg-[var(--bg-page)] p-2">
-            <div className="text-[10px] uppercase tracking-wide text-[var(--text-secondary)]">
-              Breyting
-            </div>
-            <div className="text-sm font-bold tabular-nums text-[var(--text-primary)]">
-              {weightDiff !== null
-                ? `${weightDiff > 0 ? '+' : ''}${weightDiff.toFixed(1)} kg`
-                : '–'}
-            </div>
-          </div>
-        </div>
+          <svg
+            viewBox={`0 0 ${W} ${H1}`}
+            className="h-auto w-full touch-pan-y select-none"
+            role="img"
+            aria-label={`Graf yfir ${meta.title}`}
+            onMouseLeave={() => setActiveIdx(null)}
+          >
+            <defs>
+              <clipPath id={clipTopId}>
+                <rect x={PAD.left} y={PAD.top - 4} width={plotW} height={plotH1 + 8} />
+              </clipPath>
+            </defs>
 
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          className="h-auto w-full touch-pan-y select-none"
-          role="img"
-          aria-label="Súlu- og línurit yfir skref og þyngd"
-          onMouseLeave={() => setActiveIdx2(null)}
-        >
-          <defs>
-            <clipPath id={clipId2}>
-              <rect x={PAD.left} y={PAD.top - 4} width={plotW} height={plotH + 8} />
-            </clipPath>
-          </defs>
-
-          {[0, 0.5, 1].map((t) => {
-            const y = PAD.top + plotH * (1 - t);
-            return (
-              <g key={t}>
-                <line
-                  x1={PAD.left}
-                  y1={y}
-                  x2={W - PAD.right}
-                  y2={y}
-                  stroke="var(--border)"
-                  strokeDasharray="2 3"
-                  strokeWidth={1}
-                />
-                <text
-                  x={PAD.left - 6}
-                  y={y + 3}
-                  textAnchor="end"
-                  fontSize="10"
-                  fill="var(--accent)"
-                >
-                  {`${Math.round((stepMax * t) / 1000)}k`}
-                </text>
-                {weightVals.length > 0 && (
-                  <text
-                    x={W - PAD.right + 6}
-                    y={y + 3}
-                    textAnchor="start"
-                    fontSize="10"
-                    fill="#d97706"
-                  >
-                    {Math.round(wMin + wSpan * t)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-
-          {/* Milestone lines */}
-          {visibleMilestones.map(({ milestone, x, labelY }) => (
-            <g key={`m2-${milestone.dateKey}-${milestone.label}`}>
-              <line
-                x1={x}
-                y1={PAD.top}
-                x2={x}
-                y2={PAD.top + plotH}
-                stroke="#b45309"
-                strokeDasharray="4 3"
-                strokeWidth={1.5}
-              />
-              <text
-                x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, x))}
-                y={labelY}
-                textAnchor={x > W - 110 ? 'end' : 'start'}
-                fontSize="10"
-                fontWeight="700"
-                fill="#b45309"
-              >
-                {milestone.label}
-              </text>
-            </g>
-          ))}
-
-          {/* Clipped bars and weight line */}
-          <g clipPath={`url(#${clipId2})`}>
-            {series.map((p, i) => {
-              if (typeof p.steps !== 'number') return null;
-              const barH = Math.max(1, (p.steps / stepMax) * plotH);
-              const x = xFor(i) - barWidth / 2;
-              const y = PAD.top + plotH - barH;
+            {[0, 0.5, 1].map((t) => {
+              const y = PAD.top + plotH1 * (1 - t);
+              const val = topMin + topSpan * t;
               return (
-                <rect
-                  key={`step-${p.key}`}
-                  x={x}
-                  y={y}
-                  width={barWidth}
-                  height={barH}
-                  rx={2}
-                  fill="var(--accent)"
-                  opacity={activeIdx2 === i ? 0.95 : 0.45}
-                />
+                <g key={t}>
+                  <line
+                    x1={PAD.left}
+                    y1={y}
+                    x2={W - PAD.right}
+                    y2={y}
+                    stroke="var(--border)"
+                    strokeDasharray="2 3"
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={PAD.left - 6}
+                    y={y + 3}
+                    textAnchor="end"
+                    fontSize="10"
+                    fill="var(--text-secondary)"
+                  >
+                    {meta.axisFormat(val)}
+                  </text>
+                </g>
               );
             })}
 
-            {weightPath && (
-              <path
-                d={weightPath}
-                fill="none"
-                stroke="#d97706"
-                strokeWidth={2.25}
-                strokeLinejoin="round"
-                strokeLinecap="round"
+            {/* Personal 30d baseline line */}
+            {!gentleView &&
+              activeKpi.baseline !== null &&
+              activeKpi.baseline >= topMin &&
+              activeKpi.baseline <= topMax && (
+                <line
+                  x1={PAD.left}
+                  y1={yTop(activeKpi.baseline)}
+                  x2={W - PAD.right}
+                  y2={yTop(activeKpi.baseline)}
+                  stroke="var(--accent)"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.25}
+                  opacity={0.55}
+                />
+              )}
+
+            {/* Milestone markers */}
+            {visibleMilestones.map(({ milestone, x, labelY }) => (
+              <g key={`m1-${milestone.dateKey}-${milestone.label}`}>
+                <line
+                  x1={x}
+                  y1={PAD.top}
+                  x2={x}
+                  y2={PAD.top + plotH1}
+                  stroke="#b45309"
+                  strokeDasharray="4 3"
+                  strokeWidth={1.2}
+                />
+                <text
+                  x={Math.min(W - PAD.right - 2, Math.max(PAD.left + 2, x))}
+                  y={labelY}
+                  textAnchor={x > W - 110 ? 'end' : 'start'}
+                  fontSize="10"
+                  fontWeight="600"
+                  fill="#b45309"
+                >
+                  {milestone.label}
+                </text>
+              </g>
+            ))}
+
+            <g clipPath={`url(#${clipTopId})`}>
+              {activeMetric === 'steps' ? (
+                series.map((p, i) => {
+                  if (typeof p.steps !== 'number') return null;
+                  const barH = Math.max(1, (p.steps / topSpan) * plotH1);
+                  return (
+                    <rect
+                      key={`bar-${p.key}`}
+                      x={xFor(i) - barWidth / 2}
+                      y={PAD.top + plotH1 - barH}
+                      width={barWidth}
+                      height={barH}
+                      rx={2}
+                      fill="var(--accent)"
+                      opacity={activeIdx === i ? 0.95 : 0.55}
+                    />
+                  );
+                })
+              ) : (
+                <>
+                  {topPath && (
+                    <path
+                      d={topPath}
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {series.length <= 45 &&
+                    series.map((p, i) => {
+                      const v = p[activeMetric];
+                      if (typeof v !== 'number') return null;
+                      return (
+                        <circle
+                          key={`dot-${p.key}`}
+                          cx={xFor(i)}
+                          cy={yTop(v)}
+                          r={activeIdx === i ? 4.5 : 2.5}
+                          fill="var(--accent)"
+                        />
+                      );
+                    })}
+                </>
+              )}
+            </g>
+
+            {/* Crosshair */}
+            {activeIdx !== null && (
+              <line
+                x1={xFor(activeIdx)}
+                y1={PAD.top}
+                x2={xFor(activeIdx)}
+                y2={PAD.top + plotH1}
+                stroke="var(--text-secondary)"
+                strokeDasharray="2 2"
+                strokeWidth={1}
+                opacity={0.6}
               />
             )}
-            {series.map((p, i) =>
-              typeof p.weightKg === 'number' && series.length <= 45 ? (
-                <circle
-                  key={`wt-${p.key}`}
-                  cx={xFor(i)}
-                  cy={yWeight(p.weightKg)}
-                  r={activeIdx2 === i ? 4.5 : 2.5}
-                  fill="#d97706"
-                />
-              ) : null,
-            )}
-          </g>
 
-          {labelIndices.map((idx) => (
-            <text
-              key={`xl2-${series[idx].key}`}
-              x={xFor(idx)}
-              y={H - 6}
-              textAnchor="middle"
-              fontSize="10"
-              fill="var(--text-secondary)"
-            >
-              {series[idx].label}
-            </text>
-          ))}
-
-          {series.map((p, i) => {
-            const x = xFor(i);
-            const sliceW = series.length <= 1 ? plotW : plotW / (series.length - 1);
-            return (
+            {/* Hit zones */}
+            {series.map((p, i) => (
               <rect
-                key={`hit2-${p.key}`}
-                x={x - sliceW / 2}
+                key={`hit1-${p.key}`}
+                x={xFor(i) - sliceW / 2}
                 y={PAD.top}
                 width={sliceW}
-                height={plotH}
+                height={plotH1}
                 fill="transparent"
-                onMouseEnter={() => setActiveIdx2(i)}
-                onClick={() => setActiveIdx2(activeIdx2 === i ? null : i)}
+                onMouseEnter={() => setActiveIdx(i)}
+                onClick={() => setActiveIdx(activeIdx === i ? null : i)}
               />
-            );
-          })}
-        </svg>
+            ))}
+          </svg>
+        </div>
+
+        {/* Panel 2: Mood (1–5) on same X-axis */}
+        <div className="border-t pt-3">
+          <div className="mb-1 flex items-center justify-between text-xs">
+            <span className="font-medium text-[var(--text-primary)]">
+              Líðan (1–5)
+            </span>
+            {shadeSteps && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[var(--accent)]/20" />
+                {activeMetric === 'steps' ? '8.000+ skref' : '7+ klst. svefn'}
+              </span>
+            )}
+          </div>
+          <svg
+            viewBox={`0 0 ${W} ${H2}`}
+            className="h-auto w-full touch-pan-y select-none"
+            role="img"
+            aria-label="Graf yfir líðan"
+            onMouseLeave={() => setActiveIdx(null)}
+          >
+            <defs>
+              <clipPath id={clipBotId}>
+                <rect x={PAD.left} y={PAD.top - 4} width={plotW} height={plotH2 + 8} />
+              </clipPath>
+            </defs>
+
+            {[1, 3, 5].map((lvl) => (
+              <g key={lvl}>
+                <line
+                  x1={PAD.left}
+                  y1={yMood(lvl)}
+                  x2={W - PAD.right}
+                  y2={yMood(lvl)}
+                  stroke="var(--border)"
+                  strokeDasharray="2 3"
+                  strokeWidth={1}
+                />
+                <text
+                  x={PAD.left - 6}
+                  y={yMood(lvl) + 3}
+                  textAnchor="end"
+                  fontSize="10"
+                  fill="var(--text-secondary)"
+                >
+                  {lvl}
+                </text>
+              </g>
+            ))}
+
+            <g clipPath={`url(#${clipBotId})`}>
+              {shadeSteps &&
+                series.map((p, i) => {
+                  const meets =
+                    activeMetric === 'steps'
+                      ? typeof p.steps === 'number' && p.steps >= 8000
+                      : typeof p.sleepHrs === 'number' && p.sleepHrs >= 7;
+                  if (!meets) return null;
+                  const x = Math.max(PAD.left, xFor(i) - sliceW * 0.42);
+                  const w = Math.min(sliceW * 0.84, W - PAD.right - x);
+                  return (
+                    <rect
+                      key={`sh-${p.key}`}
+                      x={x}
+                      y={PAD.top}
+                      width={Math.max(2, w)}
+                      height={plotH2}
+                      rx={3}
+                      fill="var(--accent)"
+                      opacity={0.14}
+                    />
+                  );
+                })}
+
+              {moodPath && (
+                <path
+                  d={moodPath}
+                  fill="none"
+                  stroke="#D48B3B"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {series.length <= 45 &&
+                series.map((p, i) =>
+                  typeof p.moodAvg === 'number' ? (
+                    <circle
+                      key={`md-${p.key}`}
+                      cx={xFor(i)}
+                      cy={yMood(p.moodAvg)}
+                      r={activeIdx === i ? 4.5 : 2.5}
+                      fill="#D48B3B"
+                    />
+                  ) : null,
+                )}
+            </g>
+
+            {activeIdx !== null && (
+              <line
+                x1={xFor(activeIdx)}
+                y1={PAD.top}
+                x2={xFor(activeIdx)}
+                y2={PAD.top + plotH2}
+                stroke="var(--text-secondary)"
+                strokeDasharray="2 2"
+                strokeWidth={1}
+                opacity={0.6}
+              />
+            )}
+
+            {labelIndices.map((idx) => (
+              <text
+                key={`xl-${series[idx].key}`}
+                x={xFor(idx)}
+                y={H2 - 4}
+                textAnchor="middle"
+                fontSize="10"
+                fill="var(--text-secondary)"
+              >
+                {series[idx].label}
+              </text>
+            ))}
+
+            {series.map((p, i) => (
+              <rect
+                key={`hit2-${p.key}`}
+                x={xFor(i) - sliceW / 2}
+                y={PAD.top}
+                width={sliceW}
+                height={plotH2}
+                fill="transparent"
+                onMouseEnter={() => setActiveIdx(i)}
+                onClick={() => setActiveIdx(activeIdx === i ? null : i)}
+              />
+            ))}
+          </svg>
+        </div>
+
+        <p className="border-t pt-2.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+          Fylgni milli mælinga og líðanar er vísbending til skoðunar, ekki sönnun
+          um orsök.
+        </p>
       </section>
     </div>
   );
