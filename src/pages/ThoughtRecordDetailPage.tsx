@@ -179,9 +179,11 @@ export function ThoughtRecordDetailPage({
                     Hugsun {idx + 1}
                     {groupThoughts.length > 1 ? ` (${groupThoughts.length} tengdar)` : ''}
                   </span>
-                  <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--text-primary)]">
-                    Trú: {group.beliefBefore}%{hasAfter ? ` → ${group.beliefAfter}%` : ''}
-                  </span>
+                  {hasAfter && (
+                    <span className="rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[var(--text-primary)]">
+                      Trú: {group.beliefBefore}% → {group.beliefAfter}%
+                    </span>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">

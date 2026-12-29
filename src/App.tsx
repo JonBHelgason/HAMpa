@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 import { BottomNav, type NavTab } from './components/layout/BottomNav';
+import { QuickMoodSheet } from './components/sheets/QuickMoodSheet';
+import {
+  ThoughtRecordSheet,
+  type ThoughtSheetMode,
+} from './components/sheets/ThoughtRecordSheet';
 import { QuickAddSheet } from './components/ui/QuickAddSheet';
 import { db, ensureSettings, useAppSettings } from './db/db';
 import {
@@ -16,10 +21,8 @@ import { DayViewPage } from './pages/DayViewPage';
 import { DiaryPage } from './pages/DiaryPage';
 import { HomePage } from './pages/HomePage';
 import { InsightsPage, type InsightsSubTab } from './pages/InsightsPage';
-import { QuickMoodPage } from './pages/QuickMoodPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ThoughtRecordDetailPage } from './pages/ThoughtRecordDetailPage';
-import { ThoughtRecordPage } from './pages/ThoughtRecordPage';
 
 type RouteState =
   | { view: 'home' }
@@ -28,26 +31,14 @@ type RouteState =
   | { view: 'diary'; dateKey: string; section?: 'morning' | 'evening' }
   | { view: 'day'; dateKey: string; returnTo: RouteState }
   | { view: 'record-detail'; recordId: string; returnTo: RouteState }
-  | { view: 'settings'; returnTo: RouteState }
-  | {
-      view: 'thought-record';
-      recordId: string | null;
-      initialColumn: 1 | 2 | 3 | 4;
-      initialDateKey?: string;
-      openInPager?: boolean;
-      instanceKey: number;
-      returnTo: RouteState;
-    }
-  | {
-      view: 'quick-mood';
-      entryId: string | null;
-      initialDateKey?: string;
-      instanceKey: number;
-      returnTo: RouteState;
-    };
+  | { view: 'settings'; returnTo: RouteState };
 
 function getActiveTab(route: RouteState): NavTab {
-  if (route.view === 'home' || route.view === 'calendar' || route.view === 'insights') {
+  if (
+    route.view === 'home' ||
+    route.view === 'calendar' ||
+    route.view === 'insights'
+  ) {
     return route.view;
   }
   if (route.view === 'diary') {
@@ -58,11 +49,21 @@ function getActiveTab(route: RouteState): NavTab {
 
 export function App() {
   const [route, setRoute] = useState<RouteState>({ view: 'home' });
-  const [instanceSeq, setInstanceSeq] = useState(1);
   const [quickAddState, setQuickAddState] = useState<{
     open: boolean;
     mode: 'menu' | 'memory';
   }>({ open: false, mode: 'menu' });
+  const [moodSheet, setMoodSheet] = useState<{
+    open: boolean;
+    entryId: string | null;
+    initialDateKey?: string;
+  }>({ open: false, entryId: null });
+  const [thoughtSheet, setThoughtSheet] = useState<{
+    open: boolean;
+    recordId: string | null;
+    mode: ThoughtSheetMode;
+    initialDateKey?: string;
+  }>({ open: false, recordId: null, mode: 'catch' });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [calendarState, setCalendarState] = useState<CalendarViewState>(() => {
     const today = toDateKey();
@@ -123,34 +124,22 @@ export function App() {
   }, [settings.theme]);
 
   const openNewThoughtRecord = (initialDateKey?: string) => {
-    const nextKey = instanceSeq + 1;
-    setInstanceSeq(nextKey);
-    setRoute({
-      view: 'thought-record',
+    setThoughtSheet({
+      open: true,
       recordId: null,
-      initialColumn: 1,
+      mode: 'catch',
       initialDateKey,
-      openInPager: false,
-      instanceKey: nextKey,
-      returnTo: route,
     });
   };
 
   const openExistingThoughtRecordEdit = (
     id: string,
     initialColumn: 1 | 2 | 3 | 4 = 1,
-    openInPager = initialColumn === 4,
-    returnToOverride?: RouteState,
   ) => {
-    const nextKey = instanceSeq + 1;
-    setInstanceSeq(nextKey);
-    setRoute({
-      view: 'thought-record',
+    setThoughtSheet({
+      open: true,
       recordId: id,
-      initialColumn,
-      openInPager,
-      instanceKey: nextKey,
-      returnTo: returnToOverride ?? route,
+      mode: initialColumn === 4 ? 'reappraise' : 'catch',
     });
   };
 
@@ -163,25 +152,17 @@ export function App() {
   };
 
   const openNewQuickMood = (initialDateKey?: string) => {
-    const nextKey = instanceSeq + 1;
-    setInstanceSeq(nextKey);
-    setRoute({
-      view: 'quick-mood',
+    setMoodSheet({
+      open: true,
       entryId: null,
       initialDateKey,
-      instanceKey: nextKey,
-      returnTo: route,
     });
   };
 
   const openExistingQuickMood = (id: string) => {
-    const nextKey = instanceSeq + 1;
-    setInstanceSeq(nextKey);
-    setRoute({
-      view: 'quick-mood',
+    setMoodSheet({
+      open: true,
       entryId: id,
-      instanceKey: nextKey,
-      returnTo: route,
     });
   };
 
@@ -222,7 +203,7 @@ export function App() {
           <HomePage
             onOpenThoughtRecordDetail={openThoughtRecordDetail}
             onOpenThoughtRecordEdit={(id, col) =>
-              openExistingThoughtRecordEdit(id, col, col === 4)
+              openExistingThoughtRecordEdit(id, col)
             }
             onOpenQuickMood={openExistingQuickMood}
             onOpenDayView={openDayView}
@@ -275,7 +256,7 @@ export function App() {
             recordId={route.recordId}
             onBack={() => setRoute(route.returnTo)}
             onEdit={(id, col) =>
-              openExistingThoughtRecordEdit(id, col ?? 1, col === 4, route.returnTo)
+              openExistingThoughtRecordEdit(id, col ?? 1)
             }
           />
         )}
@@ -295,29 +276,6 @@ export function App() {
         {route.view === 'settings' && (
           <SettingsPage onBack={() => setRoute(route.returnTo)} />
         )}
-
-        {route.view === 'thought-record' && (
-          <ThoughtRecordPage
-            key={route.instanceKey}
-            recordId={route.recordId}
-            initialColumn={route.initialColumn}
-            initialDateKey={route.initialDateKey}
-            openInPager={route.openInPager}
-            onBack={() => setRoute(route.returnTo)}
-          />
-        )}
-
-        {route.view === 'quick-mood' && (
-          <QuickMoodPage
-            key={route.instanceKey}
-            entryId={route.entryId}
-            initialDateKey={route.initialDateKey}
-            onBack={() => setRoute(route.returnTo)}
-            onConvertToThoughtRecord={(newRecordId) =>
-              openExistingThoughtRecordEdit(newRecordId, 1, false, route.returnTo)
-            }
-          />
-        )}
       </main>
 
       <BottomNav
@@ -333,6 +291,32 @@ export function App() {
         onNewQuickMood={() => openNewQuickMood()}
         onNewThoughtRecord={() => openNewThoughtRecord()}
         onMemorySaved={showToast}
+      />
+
+      <QuickMoodSheet
+        open={moodSheet.open}
+        entryId={moodSheet.entryId}
+        initialDateKey={moodSheet.initialDateKey}
+        onClose={() => setMoodSheet({ open: false, entryId: null })}
+        onSaved={showToast}
+        onConvertToThought={(newRecordId) =>
+          setThoughtSheet({
+            open: true,
+            recordId: newRecordId,
+            mode: 'catch',
+          })
+        }
+      />
+
+      <ThoughtRecordSheet
+        open={thoughtSheet.open}
+        recordId={thoughtSheet.recordId}
+        initialMode={thoughtSheet.mode}
+        initialDateKey={thoughtSheet.initialDateKey}
+        onClose={() =>
+          setThoughtSheet({ open: false, recordId: null, mode: 'catch' })
+        }
+        onSaved={showToast}
       />
     </div>
   );
