@@ -2,9 +2,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowDownRight,
   BookHeart,
+  Moon,
   RefreshCw,
   Save,
   Scale,
+  Sun,
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -24,7 +26,11 @@ import {
 } from '../db/githubSync';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord, WeightEntry } from '../db/schema';
 import { toDateKey } from '../domain/dates';
-import { computeHabitHeatmap, computeHabitStrength } from '../domain/habits';
+import {
+  computeHabitHeatmap,
+  computeHabitStrength,
+  getHabitPeriod,
+} from '../domain/habits';
 import {
   computeDistortionPatterns,
   computeReappraisalComparison,
@@ -605,26 +611,55 @@ export function InsightsPage({
                   );
                 })}
               </div>
-              {!gentleView && (
-                <div className="space-y-2.5 pt-2">
-                  {habitStrengths.map(({ habit, strength }) => (
-                    <div key={habit.id} className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-[var(--text-primary)]">{habit.label}</span>
-                        <span className="font-semibold tabular-nums text-[var(--accent)]">
-                          {strength}%
-                        </span>
+              {!gentleView && (() => {
+                const morningStrengths = habitStrengths.filter(
+                  ({ habit }) => getHabitPeriod(habit) === 'morning',
+                );
+                const eveningStrengths = habitStrengths.filter(
+                  ({ habit }) => getHabitPeriod(habit) === 'evening',
+                );
+                const renderGroup = (
+                  items: typeof habitStrengths,
+                  label: string,
+                  isMorning: boolean,
+                ) => {
+                  if (items.length === 0) return null;
+                  return (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                        {isMorning ? (
+                          <Sun className="h-3.5 w-3.5 text-[#E59A2E]" />
+                        ) : (
+                          <Moon className="h-3.5 w-3.5 text-[#8173CE]" />
+                        )}
+                        <span>{label}</span>
                       </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--accent)] transition-all"
-                          style={{ width: `${strength}%` }}
-                        />
-                      </div>
+                      {items.map(({ habit, strength }) => (
+                        <div key={habit.id} className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span className="text-[var(--text-primary)]">{habit.label}</span>
+                            <span className="font-semibold tabular-nums text-[var(--accent)]">
+                              {strength}%
+                            </span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all"
+                              style={{ width: `${strength}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                };
+                return (
+                  <div className="space-y-4 pt-2">
+                    {renderGroup(morningStrengths, 'Morgunvenjur', true)}
+                    {renderGroup(eveningStrengths, 'Kvöldvenjur', false)}
+                  </div>
+                );
+              })()}
             </section>
           )}
 

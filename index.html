@@ -12,9 +12,13 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('hampa-theme') || 'system';
+          var saved = localStorage.getItem('hampa-theme') || 'auto';
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var isDark = saved === 'dark' || (saved === 'system' && prefersDark);
+          var h = new Date().getHours();
+          var isDark =
+            saved === 'dark' ||
+            (saved === 'auto' && !(h >= 5 && h < 16)) ||
+            (saved === 'system' && prefersDark);
           if (isDark) {
             document.documentElement.classList.add('dark');
             var meta = document.querySelector('meta[name="theme-color"]');

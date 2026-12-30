@@ -244,6 +244,7 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
       ? { updatedAt: rawSettings.updatedAt }
       : {}),
     theme:
+      rawSettings.theme === 'auto' ||
       rawSettings.theme === 'light' ||
       rawSettings.theme === 'dark' ||
       rawSettings.theme === 'system'
@@ -260,13 +261,20 @@ export function parseAndValidateBackup(rawText: string): ParseBackupResult {
     ...(groupedCustomTags ? { groupedCustomTags } : {}),
     ...(groupedHiddenTags ? { groupedHiddenTags } : {}),
     eveningHabits: Array.isArray(rawSettings.eveningHabits)
-      ? rawSettings.eveningHabits.filter(
-          (h): h is AppSettings['eveningHabits'][number] =>
-            isObjectRecord(h) &&
-            typeof h.id === 'string' &&
-            typeof h.label === 'string' &&
-            typeof h.active === 'boolean',
-        )
+      ? rawSettings.eveningHabits
+          .filter(
+            (h): h is AppSettings['eveningHabits'][number] =>
+              isObjectRecord(h) &&
+              typeof h.id === 'string' &&
+              typeof h.label === 'string' &&
+              typeof h.active === 'boolean',
+          )
+          .map((h) => ({
+            ...h,
+            ...(h.period === 'morning' || h.period === 'evening'
+              ? { period: h.period }
+              : {}),
+          }))
       : defaults.eveningHabits,
   };
 

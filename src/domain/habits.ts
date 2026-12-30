@@ -2,6 +2,7 @@ import type {
   DiaryEntry,
   EveningHabitDef,
   GarminDayRecord,
+  HabitPeriod,
 } from '../db/schema';
 import { formatShortIcelandicDate, shiftDateKey, toDateKey } from './dates';
 
@@ -11,6 +12,12 @@ export interface ResolvedHabitStatus {
   status: HabitDayStatus;
   autoLabel?: string;
   isAuto: boolean;
+}
+
+export function getHabitPeriod(
+  habitDef: Pick<EveningHabitDef, 'period'>,
+): HabitPeriod {
+  return habitDef.period ?? 'evening';
 }
 
 export function formatAutoMetricLabel(
@@ -25,17 +32,28 @@ export function formatAutoMetricLabel(
 
 /**
  * Resolve a habit's status for a single day.
+ * Checks the habit's primary period first, falling back to the other period
+ * so moving a habit between morning and evening preserves history.
  * Manual answers (done / skipped / explicit false) always take precedence;
  * otherwise an optional Garmin autoRule marks the habit done when the threshold is met.
  */
 export function resolveHabitDayStatus(
-  habitDef: Pick<EveningHabitDef, 'id' | 'autoRule'>,
+  habitDef: Pick<EveningHabitDef, 'id' | 'autoRule' | 'period'>,
   diaryEntry?: DiaryEntry,
   garminDay?: GarminDayRecord,
 ): ResolvedHabitStatus {
-  const saved = diaryEntry?.evening?.habits?.find(
-    (h) => h.habitId === habitDef.id,
-  );
+  const period = getHabitPeriod(habitDef);
+  const primaryList =
+    period === 'morning'
+      ? diaryEntry?.morning?.habits
+      : diaryEntry?.evening?.habits;
+  const fallbackList =
+    period === 'morning'
+      ? diaryEntry?.evening?.habits
+      : diaryEntry?.morning?.habits;
+  const saved =
+    primaryList?.find((h) => h.habitId === habitDef.id) ??
+    fallbackList?.find((h) => h.habitId === habitDef.id);
 
   if (saved) {
     if (saved.skipped) {
@@ -72,7 +90,7 @@ export function resolveHabitDayStatus(
  * - 'none' gently decays the score
  */
 export function computeHabitStrength(
-  habitDef: Pick<EveningHabitDef, 'id' | 'autoRule'>,
+  habitDef: Pick<EveningHabitDef, 'id' | 'autoRule' | 'period'>,
   diaryEntries: DiaryEntry[],
   garmin: Record<string, GarminDayRecord>,
   todayKey: string = toDateKey(),

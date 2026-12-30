@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  SunMoon,
   Trash2,
   Upload,
   X,
@@ -22,7 +23,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   createEmptyTagGroups,
   DEFAULT_TAGS,
-  RECOMMENDED_HEALTH_HABITS,
+  RECOMMENDED_EVENING_HABITS,
+  RECOMMENDED_MORNING_HABITS,
   TAG_GROUPS,
   type TagGroupId,
 } from '../data/defaults';
@@ -52,6 +54,7 @@ import {
 } from '../db/githubSync';
 import type {
   AppSettings,
+  HabitPeriod,
   HampaBackupV1,
   RemoteHealthConfig,
   ThemePreference,
@@ -62,6 +65,7 @@ import {
   shiftDateKey,
   toDateKey,
 } from '../domain/dates';
+import { getHabitPeriod } from '../domain/habits';
 import { buildTextExport, shareOrDownloadText } from '../domain/textExport';
 import { applyTheme } from '../domain/theme';
 import { createId } from '../domain/thoughtRecord';
@@ -80,6 +84,7 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
   const [newTag, setNewTag] = useState('');
   const [newTagGroup, setNewTagGroup] = useState<TagGroupId>('tema');
   const [newHabit, setNewHabit] = useState('');
+  const [newHabitPeriod, setNewHabitPeriod] = useState<HabitPeriod>('morning');
   const [habitDrafts, setHabitDrafts] = useState<Record<string, string>>({});
 
   // GitHub sync fields
@@ -240,10 +245,28 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
       ...current,
       eveningHabits: [
         ...current.eveningHabits,
-        { id: `habit-${createId()}`, label: trimmed, active: true },
+        {
+          id: `habit-${createId()}`,
+          label: trimmed,
+          active: true,
+          period: newHabitPeriod,
+        },
       ],
     });
     setNewHabit('');
+  };
+
+  const handleToggleHabitPeriod = async (habitId: string) => {
+    const current = await ensureSettings();
+    await saveSettingsAndSync({
+      ...current,
+      eveningHabits: current.eveningHabits.map((h) => {
+        if (h.id !== habitId) return h;
+        const nextPeriod: HabitPeriod =
+          getHabitPeriod(h) === 'morning' ? 'evening' : 'morning';
+        return { ...h, period: nextPeriod };
+      }),
+    });
   };
 
   const handleRemoveHabit = async (habitId: string) => {
@@ -278,19 +301,29 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     });
   };
 
-  const handleAddRecommendedHabits = async () => {
+  const handleAddRecommendedHabits = async (period: HabitPeriod) => {
     const current = await ensureSettings();
+    const templates =
+      period === 'morning' ? RECOMMENDED_MORNING_HABITS : RECOMMENDED_EVENING_HABITS;
+    const existingIds = new Set(current.eveningHabits.map((h) => h.id));
     const existingLabels = new Set(
       current.eveningHabits.map((h) => h.label.trim().toLowerCase()),
     );
-    const additions = RECOMMENDED_HEALTH_HABITS.filter(
-      (h) => !existingLabels.has(h.label.trim().toLowerCase()),
-    ).map((h) => ({ ...h, active: true }));
+    const additions = templates
+      .filter(
+        (h) =>
+          !existingIds.has(h.id) &&
+          !existingLabels.has(h.label.trim().toLowerCase()),
+      )
+      .map((h) => ({ ...h, period, active: true }));
 
     if (additions.length === 0) {
       setStatusMessage({
         type: 'ok',
-        text: 'Allar ráðlagðar heilsuvenjur eru þegar á listanum.',
+        text:
+          period === 'morning'
+            ? 'Allar ráðlagðar morgunvenjur eru þegar á listanum.'
+            : 'Allar ráðlagðar kvöldvenjur eru þegar á listanum.',
       });
       return;
     }
@@ -301,7 +334,9 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
     });
     setStatusMessage({
       type: 'ok',
-      text: `Bætti við ${additions.length} heilsuvenjum í dagbók.`,
+      text: `Bætti við ${additions.length} ${
+        period === 'morning' ? 'morgunvenjum' : 'kvöldvenjum'
+      } í dagbók.`,
     });
   };
 
@@ -528,11 +563,13 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
               Útlit, næðishamur og mjúk sýn
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              {settings.theme === 'dark'
-                ? 'Dökkt þema'
-                : settings.theme === 'light'
-                  ? 'Ljóst þema'
-                  : 'Fylgir kerfi'}
+              {settings.theme === 'auto'
+                ? 'Sjálfvirkt (Morgunn/Kvöld)'
+                : settings.theme === 'dark'
+                  ? 'Dökkt þema'
+                  : settings.theme === 'light'
+                    ? 'Ljóst þema'
+                    : 'Fylgir kerfi'}
               {settings.privacyBlur ? ' · Næðishamur virkur' : ''}
               {settings.gentleView ? ' · Mjúk sýn virk' : ''}
             </p>
@@ -546,32 +583,41 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
         {openSection === 'appearance' && (
           <div className="space-y-4 border-t px-5 pb-5 pt-4">
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'system', label: 'Kerfi', Icon: Monitor },
-                  { id: 'light', label: 'Ljóst', Icon: Sun },
-                  { id: 'dark', label: 'Dökkt', Icon: Moon },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const active = settings.theme === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => void handleThemeChange(id)}
-                    aria-pressed={active}
-                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
-                      active
-                        ? 'bg-[var(--accent)] text-[var(--accent-text)]'
-                        : 'bg-[var(--bg-page)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(
+                  [
+                    { id: 'auto', label: 'Sjálfvirkt', Icon: SunMoon },
+                    { id: 'light', label: 'Ljóst', Icon: Sun },
+                    { id: 'dark', label: 'Dökkt', Icon: Moon },
+                    { id: 'system', label: 'Kerfi', Icon: Monitor },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = settings.theme === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => void handleThemeChange(id)}
+                      aria-pressed={active}
+                      className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-[var(--accent)] text-[var(--accent-text)]'
+                          : 'bg-[var(--bg-page)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {settings.theme === 'auto' && (
+                <p className="px-1 text-[11px] text-[var(--text-secondary)]">
+                  Morgunn (ljóst) kl. 05:00–15:59 · Kvöld (dökkt) kl. 16:00–04:59.
+                  Skiptir líka strax þegar þú skiptir á milli Morguns og Kvölds á „Í dag“.
+                </p>
+              )}
             </div>
 
             <div className="divide-y rounded-2xl bg-[var(--bg-page)] px-4">
@@ -658,101 +704,192 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
 
         {openSection === 'tags-habits' && (
           <div className="space-y-6 border-t px-5 pb-5 pt-4">
-            {/* Evening Habits */}
-            <div className="space-y-3">
+            {/* Morning & Evening Habits */}
+            <div className="space-y-4">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                   Venjur í dagbók
                 </h3>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  1-smells gátmerki (gert / sleppt / ógert). Garmin-venjur fyllast
-                  sjálfkrafa.
+                  1-smells gátmerki (gert / sleppt / ógert). Ýttu á sól/tungl til að
+                  færa venju milli morguns og kvölds — eldri saga helst óskert.
                 </p>
               </div>
 
-              <div className="space-y-2">
-                {settings.eveningHabits
-                  .filter((h) => h.active)
-                  .map((habit) => (
-                    <div key={habit.id} className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={habitDrafts[habit.id] ?? habit.label}
-                          onChange={(e) =>
-                            setHabitDrafts((prev) => ({
-                              ...prev,
-                              [habit.id]: e.target.value,
-                            }))
-                          }
-                          onBlur={() => {
-                            const draft = habitDrafts[habit.id];
-                            if (draft !== undefined) {
-                              void handleCommitHabitRename(habit.id, draft);
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              (e.currentTarget as HTMLInputElement).blur();
-                            }
-                          }}
-                          aria-label={`Heiti venju ${habit.label}`}
-                          className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveHabit(habit.id)}
-                          aria-label={`Fjarlægja ${habit.label}`}
-                          className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl bg-[var(--bg-page)] text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                      {habit.autoRule && (
-                        <p className="pl-1 text-[11px] font-medium text-[var(--accent)]">
-                          Sjálfvirk Garmin-tenging:{' '}
-                          {habit.autoRule.metric === 'steps'
-                            ? `${habit.autoRule.minValue.toLocaleString('is-IS')}+ skref`
-                            : `${habit.autoRule.minValue}+ klst. svefn`}
-                        </p>
+              {(['morning', 'evening'] as const).map((period) => {
+                const isMorning = period === 'morning';
+                const groupHabits = settings.eveningHabits.filter(
+                  (h) => h.active && getHabitPeriod(h) === period,
+                );
+                return (
+                  <div key={period} className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                      {isMorning ? (
+                        <Sun className="h-3.5 w-3.5 text-[#E59A2E]" />
+                      ) : (
+                        <Moon className="h-3.5 w-3.5 text-[#8173CE]" />
                       )}
+                      <span>{isMorning ? 'Morgunvenjur' : 'Kvöldvenjur'}</span>
                     </div>
-                  ))}
+
+                    {groupHabits.length === 0 ? (
+                      <p className="rounded-xl bg-[var(--bg-page)] px-3 py-2.5 text-xs text-[var(--text-secondary)]">
+                        {isMorning
+                          ? 'Engar morgunvenjur enn.'
+                          : 'Engar kvöldvenjur enn.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {groupHabits.map((habit) => (
+                          <div key={habit.id} className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={habitDrafts[habit.id] ?? habit.label}
+                                onChange={(e) =>
+                                  setHabitDrafts((prev) => ({
+                                    ...prev,
+                                    [habit.id]: e.target.value,
+                                  }))
+                                }
+                                onBlur={() => {
+                                  const draft = habitDrafts[habit.id];
+                                  if (draft !== undefined) {
+                                    void handleCommitHabitRename(habit.id, draft);
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    (e.currentTarget as HTMLInputElement).blur();
+                                  }
+                                }}
+                                aria-label={`Heiti venju ${habit.label}`}
+                                className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleHabitPeriod(habit.id)}
+                                title={
+                                  isMorning
+                                    ? 'Færa í kvöldvenjur'
+                                    : 'Færa í morgunvenjur'
+                                }
+                                aria-label={
+                                  isMorning
+                                    ? `Færa ${habit.label} í kvöldvenjur`
+                                    : `Færa ${habit.label} í morgunvenjur`
+                                }
+                                className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl bg-[var(--bg-page)] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                              >
+                                {isMorning ? (
+                                  <Moon className="h-4 w-4 text-[#8173CE]" />
+                                ) : (
+                                  <Sun className="h-4 w-4 text-[#E59A2E]" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveHabit(habit.id)}
+                                aria-label={`Fjarlægja ${habit.label}`}
+                                className="inline-flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl bg-[var(--bg-page)] text-[var(--text-secondary)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                            {habit.autoRule && (
+                              <p className="pl-1 text-[11px] font-medium text-[var(--accent)]">
+                                Sjálfvirk Garmin-tenging:{' '}
+                                {habit.autoRule.metric === 'steps'
+                                  ? `${habit.autoRule.minValue.toLocaleString('is-IS')}+ skref`
+                                  : `${habit.autoRule.minValue}+ klst. svefn`}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              <div className="space-y-2 border-t pt-3">
+                <div className="inline-flex rounded-full bg-[var(--bg-subtle)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setNewHabitPeriod('morning')}
+                    aria-pressed={newHabitPeriod === 'morning'}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-all ${
+                      newHabitPeriod === 'morning'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Sun className="h-3.5 w-3.5 text-[#E59A2E]" />
+                    Morgunn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewHabitPeriod('evening')}
+                    aria-pressed={newHabitPeriod === 'evening'}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-all ${
+                      newHabitPeriod === 'evening'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Moon className="h-3.5 w-3.5 text-[#8173CE]" />
+                    Kvöld
+                  </button>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newHabit}
+                    onChange={(e) => setNewHabit(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleAddHabit();
+                      }
+                    }}
+                    placeholder={
+                      newHabitPeriod === 'morning'
+                        ? 'Ný morgunvenja (t.d. Vatnsglas)...'
+                        : 'Ný kvöldvenja (t.d. Útivera)...'
+                    }
+                    className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddHabit()}
+                    className="inline-flex min-h-[42px] items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Bæta við</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newHabit}
-                  onChange={(e) => setNewHabit(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleAddHabit();
-                    }
-                  }}
-                  placeholder="Ný venja (t.d. Útivera)..."
-                  className="min-h-[42px] flex-1 rounded-xl border bg-[var(--bg-page)] px-3 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                />
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => void handleAddHabit()}
-                  className="inline-flex min-h-[42px] items-center gap-1 rounded-xl bg-[var(--bg-subtle)] px-3.5 text-xs font-semibold text-[var(--text-primary)]"
+                  onClick={() => void handleAddRecommendedHabits('morning')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[var(--accent)] hover:opacity-85"
                 >
-                  <Plus className="h-4 w-4" />
-                  <span>Bæta við</span>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>+ Ráðlagðar morgunvenjur</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAddRecommendedHabits('evening')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[var(--accent)] hover:opacity-85"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>+ Ráðlagðar kvöldvenjur</span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => void handleAddRecommendedHabits()}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3.5 text-xs font-semibold text-[var(--accent)] hover:opacity-85"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Bæta við heilsu- og Garmin-venjum</span>
-              </button>
             </div>
 
             {/* Tags */}

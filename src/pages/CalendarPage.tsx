@@ -570,18 +570,42 @@ export function CalendarPage({
                 {selectedDiary.evening.foodAndDrink}
               </p>
             )}
+            {selectedDiary.morning?.habits?.some((h) => h.answer !== null) && (
+              <div className="space-y-1 pt-1">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Morgunvenjur
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedDiary.morning.habits
+                    .filter((h) => h.answer !== null)
+                    .map((h) => (
+                      <span
+                        key={`morning-${h.habitId}`}
+                        className="rounded-lg border bg-[var(--bg-page)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                      >
+                        {h.label}: <strong>{h.answer ? 'Já' : 'Nei'}</strong>
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
             {selectedDiary.evening?.habits.some((h) => h.answer !== null) && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {selectedDiary.evening.habits
-                  .filter((h) => h.answer !== null)
-                  .map((h) => (
-                    <span
-                      key={h.habitId}
-                      className="rounded-lg border bg-[var(--bg-page)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
-                    >
-                      {h.label}: <strong>{h.answer ? 'Já' : 'Nei'}</strong>
-                    </span>
-                  ))}
+              <div className="space-y-1 pt-1">
+                <span className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Kvöldvenjur
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedDiary.evening.habits
+                    .filter((h) => h.answer !== null)
+                    .map((h) => (
+                      <span
+                        key={`evening-${h.habitId}`}
+                        className="rounded-lg border bg-[var(--bg-page)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                      >
+                        {h.label}: <strong>{h.answer ? 'Já' : 'Nei'}</strong>
+                      </span>
+                    ))}
+                </div>
               </div>
             )}
           </div>

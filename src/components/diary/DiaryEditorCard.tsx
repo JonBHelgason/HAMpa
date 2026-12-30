@@ -17,13 +17,26 @@ import {
   useHealthCache,
 } from '../../db/db';
 import { scheduleAutoSync } from '../../db/githubSync';
-import type { DiaryEntry, DiaryHabitCheck, EveningHabitDef, LevelRating } from '../../db/schema';
+import type {
+  DiaryEntry,
+  DiaryHabitCheck,
+  EveningHabitDef,
+  HabitPeriod,
+  LevelRating,
+} from '../../db/schema';
 import { toDateKey } from '../../domain/dates';
-import { computeHabitStrength, resolveHabitDayStatus } from '../../domain/habits';
+import {
+  computeHabitStrength,
+  getHabitPeriod,
+  resolveHabitDayStatus,
+} from '../../domain/habits';
+import { type DaySection, getDefaultDaySection } from '../../domain/theme';
 
 interface DiaryEditorCardProps {
   dateKey: string;
-  initialSection?: 'morning' | 'evening';
+  initialSection?: DaySection;
+  section?: DaySection;
+  onSectionChange?: (section: DaySection) => void;
   title?: string;
   onOpenSettings?: () => void;
   compact?: boolean;
@@ -37,7 +50,8 @@ function isDiaryEntryEmpty(entry: DiaryEntry): boolean {
       typeof m.sleepQuality === 'number' ||
       typeof m.energy === 'number' ||
       typeof m.mood === 'number' ||
-      (m.gratitude !== undefined && m.gratitude.trim().length > 0));
+      (m.gratitude !== undefined && m.gratitude.trim().length > 0) ||
+      Boolean(m.habits?.some((h) => h.answer !== null || h.skipped === true)));
 
   const e = entry.evening;
   const hasEvening =
@@ -56,6 +70,8 @@ function isDiaryEntryEmpty(entry: DiaryEntry): boolean {
 export function DiaryEditorCard({
   dateKey,
   initialSection,
+  section: controlledSection,
+  onSectionChange,
   title = 'Dagbók dagsins',
   onOpenSettings,
   compact = false,
@@ -68,9 +84,16 @@ export function DiaryEditorCard({
     [] as DiaryEntry[],
   );
 
-  const [section, setSection] = useState<'morning' | 'evening'>(
-    () => initialSection ?? (new Date().getHours() < 15 ? 'morning' : 'evening'),
+  const [internalSection, setInternalSection] = useState<DaySection>(
+    () => initialSection ?? getDefaultDaySection(),
   );
+  const section: DaySection = controlledSection ?? internalSection;
+  const setSection = (next: DaySection) => {
+    if (controlledSection === undefined) {
+      setInternalSection(next);
+    }
+    onSectionChange?.(next);
+  };
   const [loaded, setLoaded] = useState(false);
   const [entry, setEntry] = useState<DiaryEntry>(() => ({
     dateKey,
@@ -84,8 +107,10 @@ export function DiaryEditorCard({
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (initialSection) setSection(initialSection);
-  }, [initialSection, dateKey]);
+    if (initialSection && controlledSection === undefined) {
+      setInternalSection(initialSection);
+    }
+  }, [initialSection, dateKey, controlledSection]);
 
   useEffect(() => {
     ensureSettings().catch(() => {});
@@ -199,62 +224,80 @@ export function DiaryEditorCard({
   const todayKey = toDateKey();
   const gentleView = Boolean(settings.gentleView);
 
-  const habitRows = useMemo(() => {
-    const activeDefs: EveningHabitDef[] = settings.eveningHabits.filter((h) => h.active);
-    const seen = new Set<string>();
-    const rows: Array<{
-      def: EveningHabitDef;
-      status: 'done' | 'skipped' | 'none';
-      autoLabel?: string;
-      isAuto: boolean;
-      strength: number;
-    }> = [];
-
-    for (const def of activeDefs) {
-      seen.add(def.id);
-      const resolved = resolveHabitDayStatus(def, entry, garminDay);
-      const strength = computeHabitStrength(
-        def,
-        allDiaryEntries,
-        cache.garmin,
-        todayKey,
+  const buildHabitRows = useCallback(
+    (period: HabitPeriod) => {
+      const activeDefs: EveningHabitDef[] = settings.eveningHabits.filter(
+        (h) => h.active && getHabitPeriod(h) === period,
       );
-      rows.push({
-        def,
-        status: resolved.status,
-        autoLabel: resolved.autoLabel,
-        isAuto: resolved.isAuto,
-        strength,
-      });
-    }
+      const seen = new Set<string>();
+      const rows: Array<{
+        def: EveningHabitDef;
+        status: 'done' | 'skipped' | 'none';
+        autoLabel?: string;
+        isAuto: boolean;
+        strength: number;
+      }> = [];
 
-    // Include historical habits logged on this day even if currently inactive
-    for (const saved of entry.evening?.habits ?? []) {
-      if (!seen.has(saved.habitId) && (saved.answer !== null || saved.skipped)) {
-        const syntheticDef: EveningHabitDef = {
-          id: saved.habitId,
-          label: saved.label,
-          active: false,
-        };
-        const resolved = resolveHabitDayStatus(syntheticDef, entry, garminDay);
+      for (const def of activeDefs) {
+        seen.add(def.id);
+        const resolved = resolveHabitDayStatus(def, entry, garminDay);
+        const strength = computeHabitStrength(
+          def,
+          allDiaryEntries,
+          cache.garmin,
+          todayKey,
+        );
         rows.push({
-          def: syntheticDef,
+          def,
           status: resolved.status,
-          isAuto: false,
-          strength: computeHabitStrength(
-            syntheticDef,
-            allDiaryEntries,
-            cache.garmin,
-            todayKey,
-          ),
+          autoLabel: resolved.autoLabel,
+          isAuto: resolved.isAuto,
+          strength,
         });
       }
-    }
 
-    return rows;
-  }, [settings.eveningHabits, entry, garminDay, allDiaryEntries, cache.garmin, todayKey]);
+      // Include historical habits logged on this day for this period even if currently inactive or moved
+      const savedList =
+        period === 'morning' ? entry.morning?.habits ?? [] : entry.evening?.habits ?? [];
+      for (const saved of savedList) {
+        const activeElsewhere = settings.eveningHabits.some(
+          (h) => h.active && h.id === saved.habitId,
+        );
+        if (
+          !seen.has(saved.habitId) &&
+          !activeElsewhere &&
+          (saved.answer !== null || saved.skipped)
+        ) {
+          const syntheticDef: EveningHabitDef = {
+            id: saved.habitId,
+            label: saved.label,
+            active: false,
+            period,
+          };
+          const resolved = resolveHabitDayStatus(syntheticDef, entry, garminDay);
+          rows.push({
+            def: syntheticDef,
+            status: resolved.status,
+            isAuto: false,
+            strength: computeHabitStrength(
+              syntheticDef,
+              allDiaryEntries,
+              cache.garmin,
+              todayKey,
+            ),
+          });
+        }
+      }
 
-  const cycleHabit = (row: (typeof habitRows)[number]) => {
+      return rows;
+    },
+    [settings.eveningHabits, entry, garminDay, allDiaryEntries, cache.garmin, todayKey],
+  );
+
+  const morningHabitRows = useMemo(() => buildHabitRows('morning'), [buildHabitRows]);
+  const eveningHabitRows = useMemo(() => buildHabitRows('evening'), [buildHabitRows]);
+
+  const cycleHabit = (row: (typeof morningHabitRows)[number], period: HabitPeriod) => {
     const nextState: 'done' | 'skipped' | 'none' =
       row.status === 'none'
         ? 'done'
@@ -263,7 +306,8 @@ export function DiaryEditorCard({
           : 'none';
 
     updateEntry((prev) => {
-      const prevHabits = prev.evening?.habits ?? [];
+      const prevHabits =
+        period === 'morning' ? prev.morning?.habits ?? [] : prev.evening?.habits ?? [];
       const nextCheck: DiaryHabitCheck =
         nextState === 'done'
           ? { habitId: row.def.id, label: row.def.label, answer: true, skipped: false }
@@ -281,6 +325,16 @@ export function DiaryEditorCard({
       const updatedHabits = exists
         ? prevHabits.map((h) => (h.habitId === row.def.id ? nextCheck : h))
         : [...prevHabits, nextCheck];
+
+      if (period === 'morning') {
+        return {
+          ...prev,
+          morning: {
+            ...prev.morning,
+            habits: updatedHabits,
+          },
+        };
+      }
 
       return {
         ...prev,
@@ -302,12 +356,105 @@ export function DiaryEditorCard({
 
   const morning = entry.morning ?? {};
   const evening = entry.evening ?? { habits: [] };
-  const doneCount = habitRows.filter((r) => r.status === 'done').length;
+  const currentHabitRows = section === 'morning' ? morningHabitRows : eveningHabitRows;
+  const doneCount = currentHabitRows.filter((r) => r.status === 'done').length;
 
   const hasExtras =
     evening.eveningPhone !== undefined ||
     evening.eveningEating !== undefined ||
     Boolean(evening.foodAndDrink?.trim());
+
+  const renderHabitList = (
+    rows: typeof morningHabitRows,
+    period: HabitPeriod,
+    heading: string,
+    emptyText: string,
+  ) => (
+    <div className="border-t pt-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-[var(--text-primary)]">
+          {heading}
+        </span>
+        {onOpenSettings ? (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            <span>Breyta</span>
+          </button>
+        ) : (
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            1 smellur · engar keðjur
+          </span>
+        )}
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="rounded-2xl bg-[var(--bg-page)] p-3 text-xs text-[var(--text-secondary)]">
+          {emptyText}
+        </p>
+      ) : (
+        <div className="divide-y">
+          {rows.map((row) => {
+            const isDone = row.status === 'done';
+            const isSkipped = row.status === 'skipped';
+            return (
+              <button
+                key={row.def.id}
+                type="button"
+                onClick={() => cycleHabit(row, period)}
+                aria-label={`${row.def.label}: ${isDone ? 'lokið' : isSkipped ? 'sleppt' : 'óskráð'}`}
+                className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-opacity hover:opacity-85"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                      isDone
+                        ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                        : isSkipped
+                          ? 'border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                          : 'border-[var(--border-strong)] bg-transparent'
+                    }`}
+                  >
+                    {isDone && <Check className="h-3.5 w-3.5" strokeWidth={2.5} />}
+                    {isSkipped && <Ban className="h-3 w-3" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div
+                      className={`truncate text-sm font-medium ${
+                        isSkipped
+                          ? 'text-[var(--text-secondary)]'
+                          : 'text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {row.def.label}
+                    </div>
+                    {row.isAuto && row.autoLabel && (
+                      <div className="text-[11px] font-medium text-[var(--accent)]">
+                        {gentleView ? 'Sjálfvirkt úr Garmin' : row.autoLabel}
+                      </div>
+                    )}
+                    {isSkipped && (
+                      <div className="text-[11px] text-[var(--text-secondary)]">
+                        Sleppt í dag · styrkur helst óbreyttur
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {!gentleView && row.strength > 0 && (
+                  <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--text-secondary)]">
+                    {row.strength}%
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section className="hampa-card space-y-4 rounded-[24px] p-5">
@@ -318,8 +465,8 @@ export function DiaryEditorCard({
             {title}
           </h2>
           <p className="text-xs text-[var(--text-secondary)]">
-            {habitRows.length > 0 && section === 'evening'
-              ? `${doneCount} af ${habitRows.length} venjum`
+            {currentHabitRows.length > 0
+              ? `${doneCount} af ${currentHabitRows.length} venjum`
               : saveState === 'saving'
                 ? 'Vista...'
                 : saveState === 'saved'
@@ -327,10 +474,7 @@ export function DiaryEditorCard({
                   : section === 'morning'
                     ? 'Stutt morguntékk'
                     : 'Kvölduppgjör'}
-            {habitRows.length > 0 &&
-              section === 'evening' &&
-              saveState === 'saved' &&
-              ' · Vistað'}
+            {currentHabitRows.length > 0 && saveState === 'saved' && ' · Vistað'}
           </p>
         </div>
 
@@ -394,7 +538,14 @@ export function DiaryEditorCard({
             }
           />
 
-          <div className="space-y-1.5">
+          {renderHabitList(
+            morningHabitRows,
+            'morning',
+            'Morgunvenjur',
+            'Engar morgunvenjur skráðar. Bættu við morgunvenjum í Stillingum.',
+          )}
+
+          <div className="space-y-1.5 border-t pt-3">
             <label
               htmlFor={`diary-gratitude-${dateKey}`}
               className="block text-xs font-medium text-[var(--text-secondary)]"
@@ -457,91 +608,12 @@ export function DiaryEditorCard({
             }
           />
 
-          {/* 1-tap Habits (done -> skipped -> none) */}
-          <div className="border-t pt-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                Venjur dagsins
-              </span>
-              {onOpenSettings ? (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  <span>Breyta</span>
-                </button>
-              ) : (
-                <span className="text-[11px] text-[var(--text-secondary)]">
-                  1 smellur · engar keðjur
-                </span>
-              )}
-            </div>
-
-            {habitRows.length === 0 ? (
-              <p className="rounded-2xl bg-[var(--bg-page)] p-3 text-xs text-[var(--text-secondary)]">
-                Engar venjur skráðar. Bættu við venjum í Stillingum.
-              </p>
-            ) : (
-              <div className="divide-y">
-                {habitRows.map((row) => {
-                  const isDone = row.status === 'done';
-                  const isSkipped = row.status === 'skipped';
-                  return (
-                    <button
-                      key={row.def.id}
-                      type="button"
-                      onClick={() => cycleHabit(row)}
-                      aria-label={`${row.def.label}: ${isDone ? 'lokið' : isSkipped ? 'sleppt' : 'óskráð'}`}
-                      className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-opacity hover:opacity-85"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                            isDone
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
-                              : isSkipped
-                                ? 'border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                                : 'border-[var(--border-strong)] bg-transparent'
-                          }`}
-                        >
-                          {isDone && <Check className="h-3.5 w-3.5" strokeWidth={2.5} />}
-                          {isSkipped && <Ban className="h-3 w-3" />}
-                        </span>
-                        <div className="min-w-0">
-                          <div
-                            className={`truncate text-sm font-medium ${
-                              isSkipped
-                                ? 'text-[var(--text-secondary)]'
-                                : 'text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {row.def.label}
-                          </div>
-                          {row.isAuto && row.autoLabel && (
-                            <div className="text-[11px] font-medium text-[var(--accent)]">
-                              {gentleView ? 'Sjálfvirkt úr Garmin' : row.autoLabel}
-                            </div>
-                          )}
-                          {isSkipped && (
-                            <div className="text-[11px] text-[var(--text-secondary)]">
-                              Sleppt í dag · styrkur helst óbreyttur
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      {!gentleView && row.strength > 0 && (
-                        <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--text-secondary)]">
-                          {row.strength}%
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {renderHabitList(
+            eveningHabitRows,
+            'evening',
+            'Kvöldvenjur',
+            'Engar kvöldvenjur skráðar. Bættu við kvöldvenjum í Stillingum.',
+          )}
 
           {/* Collapsible secondary evening fields to reduce clutter on Í dag */}
           {compact && !showExtras && !hasExtras ? (

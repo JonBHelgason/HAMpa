@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BottomNav, type NavTab } from './components/layout/BottomNav';
 import { QuickMoodSheet } from './components/sheets/QuickMoodSheet';
 import {
@@ -15,7 +15,11 @@ import {
   scheduleAutoSync,
 } from './db/githubSync';
 import { toDateKey } from './domain/dates';
-import { applyTheme } from './domain/theme';
+import {
+  applyTheme,
+  type DaySection,
+  getDefaultDaySection,
+} from './domain/theme';
 import { CalendarPage, type CalendarViewState } from './pages/CalendarPage';
 import { DayViewPage } from './pages/DayViewPage';
 import { DiaryPage } from './pages/DiaryPage';
@@ -73,6 +77,10 @@ export function App() {
       anchorDateKey: today,
     };
   });
+  const [homeSection, setHomeSection] = useState<DaySection>(() =>
+    getDefaultDaySection(),
+  );
+  const lastAutoSectionRef = useRef<DaySection>(getDefaultDaySection());
 
   const settings = useAppSettings();
 
@@ -84,9 +92,30 @@ export function App() {
   };
 
   useEffect(() => {
+    const syncAutoSection = () => {
+      const next = getDefaultDaySection();
+      if (next !== lastAutoSectionRef.current) {
+        lastAutoSectionRef.current = next;
+        setHomeSection(next);
+      }
+    };
+    const interval = window.setInterval(syncAutoSection, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncAutoSection();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
     ensureSettings()
       .then((s) => {
-        applyTheme(s.theme);
+        applyTheme(s.theme, lastAutoSectionRef.current);
         if (isGitHubSyncConfigured(s) && navigator.onLine !== false) {
           void pullHampaData(db).catch(() => {});
           void pullAllHealthData(db).catch(() => {});
@@ -115,13 +144,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applyTheme(settings.theme);
+    applyTheme(settings.theme, homeSection);
     if (settings.theme !== 'system' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => applyTheme('system');
+    const onChange = () => applyTheme('system', homeSection);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, [settings.theme]);
+  }, [settings.theme, homeSection]);
 
   const openNewThoughtRecord = (initialDateKey?: string) => {
     setThoughtSheet({
@@ -201,6 +230,8 @@ export function App() {
       <main>
         {route.view === 'home' && (
           <HomePage
+            diarySection={homeSection}
+            onChangeDiarySection={setHomeSection}
             onOpenThoughtRecordDetail={openThoughtRecordDetail}
             onOpenThoughtRecordEdit={(id, col) =>
               openExistingThoughtRecordEdit(id, col)

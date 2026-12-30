@@ -212,6 +212,14 @@ export function buildTextExport(input: TextExportInput): string {
         if (d.morning.gratitude?.trim()) {
           lines.push(`  Þakklæti: ${d.morning.gratitude.trim()}`);
         }
+        const morningHabits = (d.morning.habits ?? []).filter(
+          (h) => h.answer !== null,
+        );
+        if (morningHabits.length > 0) {
+          lines.push(
+            `  Morgunvenjur: ${morningHabits.map((h) => `${h.label}: ${h.answer ? 'Já' : 'Nei'}`).join(', ')}`,
+          );
+        }
       }
       if (d.evening) {
         const parts: string[] = [];
@@ -228,7 +236,7 @@ export function buildTextExport(input: TextExportInput): string {
         const habits = d.evening.habits.filter((h) => h.answer !== null);
         if (habits.length > 0) {
           lines.push(
-            `  Venjur: ${habits.map((h) => `${h.label}: ${h.answer ? 'Já' : 'Nei'}`).join(', ')}`,
+            `  Kvöldvenjur: ${habits.map((h) => `${h.label}: ${h.answer ? 'Já' : 'Nei'}`).join(', ')}`,
           );
         }
       }

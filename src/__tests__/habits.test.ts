@@ -4,6 +4,7 @@ import {
   appendMemoryToStory,
   computeHabitHeatmap,
   computeHabitStrength,
+  getHabitPeriod,
   resolveHabitDayStatus,
 } from '../domain/habits';
 
@@ -14,6 +15,52 @@ describe('habits domain logic', () => {
     active: true,
     autoRule: { metric: 'steps', minValue: 8000 },
   };
+
+  it('defaults habit period to evening and preserves explicit morning period', () => {
+    expect(getHabitPeriod({ period: undefined })).toBe('evening');
+    expect(getHabitPeriod({ period: 'evening' })).toBe('evening');
+    expect(getHabitPeriod({ period: 'morning' })).toBe('morning');
+  });
+
+  it('resolves morning habits and falls back across periods when a habit is moved', () => {
+    const morningHabit: EveningHabitDef = {
+      id: 'habit-water',
+      label: 'Vatn að morgni',
+      active: true,
+      period: 'morning',
+    };
+    const loggedInMorning: DiaryEntry = {
+      dateKey: '2026-12-28',
+      updatedAt: '2026-12-28T08:00:00Z',
+      morning: {
+        habits: [{ habitId: 'habit-water', label: 'Vatn að morgni', answer: true }],
+      },
+    };
+    expect(resolveHabitDayStatus(morningHabit, loggedInMorning)).toEqual({
+      status: 'done',
+      isAuto: false,
+    });
+
+    // If moved from morning to evening, historical morning entry still resolves
+    const movedToEvening: EveningHabitDef = { ...morningHabit, period: 'evening' };
+    expect(resolveHabitDayStatus(movedToEvening, loggedInMorning)).toEqual({
+      status: 'done',
+      isAuto: false,
+    });
+
+    // And vice versa: logged in evening, moved to morning
+    const loggedInEvening: DiaryEntry = {
+      dateKey: '2026-12-29',
+      updatedAt: '2026-12-29T21:00:00Z',
+      evening: {
+        habits: [{ habitId: 'habit-water', label: 'Vatn að morgni', answer: null, skipped: true }],
+      },
+    };
+    expect(resolveHabitDayStatus(morningHabit, loggedInEvening)).toEqual({
+      status: 'skipped',
+      isAuto: false,
+    });
+  });
 
   it('auto-completes from Garmin when no manual entry exists, and respects manual override', () => {
     const garmin: GarminDayRecord = { steps: 9420 };
@@ -82,18 +129,18 @@ describe('habits domain logic', () => {
     expect(strengthAfterMiss).toBeLessThan(strengthBeforeSkip);
   });
 
-  it('computes daily heatmap ratios excluding skipped habits from denominator', () => {
-    const h1: EveningHabitDef = { id: 'h1', label: 'A', active: true };
-    const h2: EveningHabitDef = { id: 'h2', label: 'B', active: true };
+  it('computes unified daily heatmap ratios combining morning and evening habits and excluding skipped', () => {
+    const h1: EveningHabitDef = { id: 'h1', label: 'A', active: true, period: 'morning' };
+    const h2: EveningHabitDef = { id: 'h2', label: 'B', active: true, period: 'evening' };
     const entries: DiaryEntry[] = [
       {
         dateKey: '2026-12-28',
         updatedAt: '2026-12-28T20:00:00Z',
+        morning: {
+          habits: [{ habitId: 'h1', label: 'A', answer: true }],
+        },
         evening: {
-          habits: [
-            { habitId: 'h1', label: 'A', answer: true },
-            { habitId: 'h2', label: 'B', answer: null, skipped: true },
-          ],
+          habits: [{ habitId: 'h2', label: 'B', answer: null, skipped: true }],
         },
       },
     ];

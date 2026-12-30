@@ -72,6 +72,26 @@ export class HampaDB extends Dexie {
       healthCache: 'id',
       tombstones: 'id, kind, deletedAt',
     });
+
+    this.version(4)
+      .stores({
+        thoughtRecords: 'id, dateKey, status, createdAt, updatedAt',
+        quickMoods: 'id, dateKey, createdAt',
+        diaryEntries: 'dateKey, updatedAt',
+        settings: 'id',
+        healthCache: 'id',
+        tombstones: 'id, kind, deletedAt',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<AppSettings>('settings')
+          .toCollection()
+          .modify((s) => {
+            if (s.id === 'main' && s.theme === 'system') {
+              s.theme = 'auto';
+            }
+          });
+      });
   }
 }
 
@@ -117,7 +137,7 @@ export async function clearDeletionTombstone(
 export function createDefaultSettings(): AppSettings {
   return {
     id: 'main',
-    theme: 'system',
+    theme: 'auto',
     customTags: [],
     hiddenDefaultTags: [],
     eveningHabits: DEFAULT_EVENING_HABITS.map((h) => ({ ...h, active: true })),

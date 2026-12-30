@@ -222,9 +222,15 @@ export function DayViewPage({
             {diary.morning && (
               <p>
                 <strong className="text-[var(--text-primary)]">Morgunn:</strong>{' '}
-                {diary.morning.energy ? `Orka ${diary.morning.energy}/5` : ''}
-                {diary.morning.energy && diary.morning.mood ? ' · ' : ''}
-                {diary.morning.mood ? `Líðan ${diary.morning.mood}/5` : ''}
+                {[
+                  diary.morning.energy ? `Orka ${diary.morning.energy}/5` : null,
+                  diary.morning.mood ? `Líðan ${diary.morning.mood}/5` : null,
+                  diary.morning.habits?.some((h) => h.answer === true)
+                    ? `${diary.morning.habits.filter((h) => h.answer === true).length} venjur`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
                 {diary.morning.gratitude ? ` — ${diary.morning.gratitude}` : ''}
               </p>
             )}
@@ -234,6 +240,9 @@ export function DayViewPage({
                 {[
                   diary.evening.mood ? `Líðan ${diary.evening.mood}/5` : null,
                   diary.evening.interest ? `Áhugi ${diary.evening.interest}/5` : null,
+                  diary.evening.habits?.some((h) => h.answer === true)
+                    ? `${diary.evening.habits.filter((h) => h.answer === true).length} venjur`
+                    : null,
                   diary.evening.eveningPhone
                     ? `Sími: ${LEVEL_LABELS[diary.evening.eveningPhone]}`
                     : null,

@@ -62,12 +62,15 @@ export interface QuickMoodEntry {
   note: string;
 }
 
+export type HabitPeriod = 'morning' | 'evening';
+
 export interface DiaryMorning {
   sleepHours?: number;
   sleepQuality?: number;
   energy?: number;
   mood?: number;
   gratitude?: string;
+  habits?: DiaryHabitCheck[];
 }
 
 export interface DiaryHabitCheck {
@@ -105,10 +108,11 @@ export interface EveningHabitDef {
   id: string;
   label: string;
   active: boolean;
+  period?: HabitPeriod;
   autoRule?: HabitAutoRule;
 }
 
-export type ThemePreference = 'system' | 'light' | 'dark';
+export type ThemePreference = 'auto' | 'system' | 'light' | 'dark';
 
 export interface GitHubSyncSettings {
   owner: string;

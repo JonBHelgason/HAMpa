@@ -1,6 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  ChevronDown,
   ChevronRight,
   Cloud,
   Eye,
@@ -32,9 +31,12 @@ import {
   parseDateKey,
   toDateKey,
 } from '../domain/dates';
+import type { DaySection } from '../domain/theme';
 import { groupHomeEntries, type HomeEntryItem } from '../domain/thoughtRecord';
 
 interface HomePageProps {
+  diarySection?: DaySection;
+  onChangeDiarySection?: (section: DaySection) => void;
   onOpenThoughtRecordDetail: (id: string) => void;
   onOpenThoughtRecordEdit: (id: string, initialColumn?: 1 | 2 | 3 | 4) => void;
   onOpenQuickMood: (id: string) => void;
@@ -53,6 +55,8 @@ function getGreeting(): string {
 }
 
 export function HomePage({
+  diarySection,
+  onChangeDiarySection,
   onOpenThoughtRecordDetail,
   onOpenThoughtRecordEdit,
   onOpenQuickMood,
@@ -78,7 +82,6 @@ export function HomePage({
   const cache = useHealthCache();
   const settings = useAppSettings();
 
-  const [showOlder, setShowOlder] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [pendingSheetOpen, setPendingSheetOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -208,42 +211,6 @@ export function HomePage({
       </button>
     );
   };
-
-  const renderSection = (
-    title: string,
-    entries: HomeEntryItem[],
-    showDate = false,
-  ) => {
-    if (entries.length === 0) return null;
-    return (
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            {title}
-          </h2>
-          {title === 'Í dag' && (
-            <button
-              type="button"
-              onClick={onOpenCalendar}
-              className="text-xs font-medium text-[var(--accent)] hover:underline"
-            >
-              Allt dagatal ›
-            </button>
-          )}
-        </div>
-        <div className="space-y-2.5">
-          {entries.map((item) => renderEntryCard(item, showDate))}
-        </div>
-      </section>
-    );
-  };
-
-  const hasAnyHistory =
-    grouped.today.length > 0 ||
-    grouped.yesterday.length > 0 ||
-    grouped.thisWeek.length > 0 ||
-    grouped.lastWeek.length > 0 ||
-    grouped.older.length > 0;
 
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-6 px-4 pt-5">
@@ -428,49 +395,43 @@ export function HomePage({
       <DiaryEditorCard
         key={todayKey}
         dateKey={todayKey}
+        section={diarySection}
+        onSectionChange={onChangeDiarySection}
         title="Dagbók dagsins"
         onOpenSettings={onOpenSettings}
         compact
       />
 
-      {/* Clean Recent Entries Timeline */}
-      {hasAnyHistory ? (
-        <div className="space-y-5">
-          {renderSection('Í dag', grouped.today, false)}
-          {renderSection('Í gær', grouped.yesterday, false)}
-          {renderSection('Í vikunni', grouped.thisWeek, true)}
-          {renderSection('Síðustu viku', grouped.lastWeek, true)}
+      {/* Today's Entries Only */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            Í dag
+          </h2>
+          <button
+            type="button"
+            onClick={onOpenCalendar}
+            className="text-xs font-medium text-[var(--accent)] hover:underline"
+          >
+            Allt dagatal ›
+          </button>
+        </div>
 
-          {grouped.older.length > 0 && (
-            <section className="space-y-2.5">
-              <button
-                type="button"
-                onClick={() => setShowOlder((v) => !v)}
-                className="hampa-card flex min-h-[44px] w-full items-center justify-between rounded-2xl px-4 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <span>Eldri skráningar ({grouped.older.length})</span>
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${showOlder ? 'rotate-180' : ''}`}
-                />
-              </button>
-              {showOlder && (
-                <div className="space-y-2.5">
-                  {grouped.older.map((item) => renderEntryCard(item, true))}
-                </div>
-              )}
-            </section>
-          )}
-        </div>
-      ) : (
-        <div className="hampa-card rounded-[24px] px-6 py-8 text-center">
-          <p className="font-editorial text-lg text-[var(--text-primary)]">
-            Velkomin(n) í HAMpa
-          </p>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-            Notaðu (+) hnappinn neðst til að skrá líðan, hugsun eða minningu.
-          </p>
-        </div>
-      )}
+        {grouped.today.length > 0 ? (
+          <div className="space-y-2.5">
+            {grouped.today.map((item) => renderEntryCard(item, false))}
+          </div>
+        ) : (
+          <div className="hampa-card rounded-[24px] px-6 py-7 text-center">
+            <p className="font-editorial text-lg text-[var(--text-primary)]">
+              Engar skráningar í dag enn
+            </p>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+              Notaðu (+) hnappinn neðst til að skrá líðan, hugsun eða minningu.
+            </p>
+          </div>
+        )}
+      </section>
 
       {/* Summary Detail BottomSheet */}
       <BottomSheet
