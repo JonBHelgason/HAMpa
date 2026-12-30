@@ -124,7 +124,10 @@ export function buildTextExport(input: TextExportInput): string {
       if (rec.situation.title?.trim()) {
         lines.push(`Titill: ${rec.situation.title.trim()}`);
       }
-      if (rec.situation.description.trim()) {
+      if (
+        rec.situation.description.trim() &&
+        rec.situation.description.trim() !== rec.situation.title?.trim()
+      ) {
         lines.push(`Aðstæður: ${rec.situation.description.trim()}`);
       }
       if (rec.situation.tags.length > 0) {

@@ -4,6 +4,7 @@ import {
   addThought,
   canUnlockColumn4,
   createEmptyThoughtRecord,
+  getThoughtRecordSummary,
   groupHomeEntries,
   isColumn1Complete,
   isColumn2Complete,
@@ -158,4 +159,60 @@ describe('thoughtRecord domain logic', () => {
     expect(grouped.lastWeek.map((i) => (i.kind === 'thought' ? i.record.id : i.entry.id))).toEqual(['comp-last-week']);
     expect(grouped.older.map((i) => (i.kind === 'thought' ? i.record.id : i.entry.id))).toEqual(['comp-older']);
   });
+
+  it('returns title and automatic thought without duplicating mirrored title/description', () => {
+    // Typical record saved from ThoughtRecordSheet: description mirrors title
+    const mirrored = addThought(
+      {
+        ...createEmptyThoughtRecord(new Date(2026, 10, 25, 10, 0, 0)),
+        situation: {
+          title: 'Símtal við yfirmann',
+          description: 'Símtal við yfirmann',
+          tags: [],
+        },
+      },
+      'Ég er að klúðra þessu',
+      70,
+    );
+    expect(getThoughtRecordSummary(mirrored)).toEqual({
+      title: 'Símtal við yfirmann',
+      thoughtPreview: 'Ég er að klúðra þessu',
+    });
+
+    // Title with mirrored description and no thought should not repeat title
+    const titleOnly: ThoughtRecord = {
+      ...createEmptyThoughtRecord(new Date(2026, 10, 25, 10, 0, 0)),
+      situation: {
+        title: 'Morgunstund',
+        description: 'Morgunstund',
+        tags: [],
+      },
+    };
+    expect(getThoughtRecordSummary(titleOnly)).toEqual({
+      title: 'Morgunstund',
+      thoughtPreview: null,
+    });
+
+    // Legacy record with distinct description and no thought falls back to description
+    const legacyNoThought: ThoughtRecord = {
+      ...createEmptyThoughtRecord(new Date(2026, 10, 25, 10, 0, 0)),
+      situation: {
+        title: 'Vinnufundur',
+        description: 'Kynning gekk hægt',
+        tags: [],
+      },
+    };
+    expect(getThoughtRecordSummary(legacyNoThought)).toEqual({
+      title: 'Vinnufundur',
+      thoughtPreview: 'Kynning gekk hægt',
+    });
+
+    // Legacy record without title uses description as title and shows thought
+    const descAndThought = buildCompleteBaseRecord();
+    expect(getThoughtRecordSummary(descAndThought)).toEqual({
+      title: 'Fundur í vinnunni',
+      thoughtPreview: 'Ég næ ekki að standa mig',
+    });
+  });
 });
+

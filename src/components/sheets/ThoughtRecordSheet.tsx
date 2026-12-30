@@ -22,6 +22,7 @@ import {
 } from '../../domain/thoughtRecord';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { IntensitySlider } from '../ui/IntensitySlider';
 import { MoodMeterPicker } from '../wheel/MoodMeterPicker';
 
 export type ThoughtSheetMode = 'catch' | 'reappraise';
@@ -533,7 +534,11 @@ export function ThoughtRecordSheet({
               <p className="privacy-text text-xs leading-relaxed text-[var(--text-primary)]">
                 {primaryThoughtText
                   ? `„${primaryThoughtText}“`
-                  : record.situation.description || 'Engin hugsun skráð enn.'}
+                  : record.situation.description.trim() &&
+                      record.situation.description.trim() !==
+                        record.situation.title?.trim()
+                    ? record.situation.description
+                    : 'Engin hugsun skráð enn.'}
               </p>
             </div>
 
@@ -622,17 +627,15 @@ export function ThoughtRecordSheet({
                           {before} → {after} / 10
                         </span>
                       </div>
-                      <input
-                        type="range"
+                      <IntensitySlider
                         min={1}
                         max={10}
                         step={1}
                         value={after}
-                        aria-label={`${display.label} eftir endurmat`}
-                        onChange={(e) =>
-                          handleChangeIntensityAfter(em.id, Number(e.target.value))
+                        ariaLabel={`${display.label} eftir endurmat`}
+                        onChange={(next) =>
+                          handleChangeIntensityAfter(em.id, next)
                         }
-                        className="hampa-slider w-full"
                       />
                     </div>
                   );

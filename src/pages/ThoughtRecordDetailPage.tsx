@@ -109,11 +109,13 @@ export function ThoughtRecordDetailPage({
             {record.situation.title}
           </h1>
         )}
-        {record.situation.description.trim() && (
-          <p className="privacy-text whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
-            {record.situation.description}
-          </p>
-        )}
+        {record.situation.description.trim() &&
+          record.situation.description.trim() !==
+            record.situation.title?.trim() && (
+            <p className="privacy-text whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">
+              {record.situation.description}
+            </p>
+          )}
         {tagLines.length > 0 && (
           <div className="space-y-1 border-t pt-2.5 text-xs text-[var(--text-secondary)]">
             {tagLines.map((row) => (

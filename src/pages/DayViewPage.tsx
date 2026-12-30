@@ -21,6 +21,7 @@ import {
   formatTimeOfDay,
   parseDateKey,
 } from '../domain/dates';
+import { getThoughtRecordSummary } from '../domain/thoughtRecord';
 
 interface DayViewPageProps {
   dateKey: string;
@@ -293,6 +294,7 @@ export function DayViewPage({
           combined.map((item) => {
             if (item.kind === 'thought') {
               const r = item.record;
+              const { title, thoughtPreview } = getThoughtRecordSummary(r);
               return (
                 <button
                   key={r.id}
@@ -306,14 +308,16 @@ export function DayViewPage({
                     </span>
                     <ThoughtStatusBadge record={r} />
                   </div>
-                  {r.situation.title?.trim() && (
+                  {title && (
                     <div className="text-sm font-bold text-[var(--text-primary)]">
-                      {r.situation.title}
+                      {title}
                     </div>
                   )}
-                  <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">
-                    {r.situation.description || 'Án lýsingar'}
-                  </p>
+                  {(thoughtPreview || !title) && (
+                    <p className="line-clamp-2 text-xs text-[var(--text-secondary)]">
+                      {thoughtPreview ?? 'Án lýsingar'}
+                    </p>
+                  )}
                   {r.emotions.length > 0 && (
                     <EmotionPills
                       emotions={r.emotions.map((em) => ({

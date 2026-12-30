@@ -24,6 +24,7 @@ import {
 import { db, useAppSettings, useHealthCache } from '../db/db';
 import type { DiaryEntry, QuickMoodEntry, ThoughtRecord } from '../db/schema';
 import { computeDayEmotionBlend } from '../domain/calendar';
+import { getThoughtRecordSummary } from '../domain/thoughtRecord';
 import {
   ICELANDIC_WEEKDAYS_SHORT,
   formatIcelandicDate,
@@ -479,39 +480,43 @@ export function CalendarPage({
             <h3 className="px-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Hugsanaskráningar ({selectedDayThoughts.length})
             </h3>
-            {selectedDayThoughts.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => onOpenThoughtRecordDetail(r.id)}
-                className="w-full rounded-2xl border bg-[var(--bg-surface)] p-3.5 text-left transition-colors hover:border-[var(--accent)]"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-                  <span>{formatTimeOfDay(r.createdAt)}</span>
-                  <ThoughtStatusBadge record={r} />
-                </div>
-                {r.situation.title?.trim() && (
-                  <p className="mt-1 text-sm font-bold text-[var(--text-primary)]">
-                    {r.situation.title}
-                  </p>
-                )}
-                <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-secondary)]">
-                  {r.situation.description.trim() ||
-                    'Engin lýsing á aðstæðum'}
-                </p>
-                {r.emotions.length > 0 && (
-                  <div className="mt-2">
-                    <EmotionPills
-                      emotions={r.emotions.map((em) => ({
-                        id: em.id,
-                        emotionId: em.emotionId,
-                        intensity: em.intensityBefore,
-                      }))}
-                    />
+            {selectedDayThoughts.map((r) => {
+              const { title, thoughtPreview } = getThoughtRecordSummary(r);
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => onOpenThoughtRecordDetail(r.id)}
+                  className="w-full rounded-2xl border bg-[var(--bg-surface)] p-3.5 text-left transition-colors hover:border-[var(--accent)]"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                    <span>{formatTimeOfDay(r.createdAt)}</span>
+                    <ThoughtStatusBadge record={r} />
                   </div>
-                )}
-              </button>
-            ))}
+                  {title && (
+                    <p className="mt-1 text-sm font-bold text-[var(--text-primary)]">
+                      {title}
+                    </p>
+                  )}
+                  {(thoughtPreview || !title) && (
+                    <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-secondary)]">
+                      {thoughtPreview ?? 'Engin lýsing á aðstæðum'}
+                    </p>
+                  )}
+                  {r.emotions.length > 0 && (
+                    <div className="mt-2">
+                      <EmotionPills
+                        emotions={r.emotions.map((em) => ({
+                          id: em.id,
+                          emotionId: em.emotionId,
+                          intensity: em.intensityBefore,
+                        }))}
+                      />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
 

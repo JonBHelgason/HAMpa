@@ -318,3 +318,53 @@ export function groupHomeEntries(
 
   return result;
 }
+
+export interface ThoughtRecordSummary {
+  title: string | null;
+  thoughtPreview: string | null;
+}
+
+/**
+ * Resolves the display title and secondary preview (automatic thought, or
+ * distinct situation description) for thought-record cards so the title is
+ * never shown twice when `situation.description` mirrors `situation.title`.
+ */
+export function getThoughtRecordSummary(
+  record: ThoughtRecord,
+): ThoughtRecordSummary {
+  const rawTitle = record.situation.title?.trim() ?? '';
+  const rawDesc = record.situation.description.trim();
+  const distinctDesc = rawDesc && rawDesc !== rawTitle ? rawDesc : '';
+  const thoughtText = record.thoughts
+    .map((t) => t.text.trim())
+    .filter(Boolean)
+    .join(' / ');
+
+  if (rawTitle) {
+    return {
+      title: rawTitle,
+      thoughtPreview: thoughtText || distinctDesc || null,
+    };
+  }
+
+  if (rawDesc) {
+    return {
+      title: rawDesc,
+      thoughtPreview:
+        thoughtText && thoughtText !== rawDesc ? thoughtText : null,
+    };
+  }
+
+  if (thoughtText) {
+    return {
+      title: null,
+      thoughtPreview: thoughtText,
+    };
+  }
+
+  return {
+    title: null,
+    thoughtPreview: null,
+  };
+}
+

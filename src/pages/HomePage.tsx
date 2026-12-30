@@ -32,7 +32,11 @@ import {
   toDateKey,
 } from '../domain/dates';
 import type { DaySection } from '../domain/theme';
-import { groupHomeEntries, type HomeEntryItem } from '../domain/thoughtRecord';
+import {
+  getThoughtRecordSummary,
+  groupHomeEntries,
+  type HomeEntryItem,
+} from '../domain/thoughtRecord';
 
 interface HomePageProps {
   diarySection?: DaySection;
@@ -136,8 +140,7 @@ export function HomePage({
   const renderEntryCard = (item: HomeEntryItem, showDate: boolean) => {
     if (item.kind === 'thought') {
       const r = item.record;
-      const preview =
-        r.situation.description.trim() || 'Engin lýsing á aðstæðum enn';
+      const { title, thoughtPreview } = getThoughtRecordSummary(r);
       return (
         <button
           key={`thought-${r.id}`}
@@ -153,14 +156,16 @@ export function HomePage({
             <ThoughtStatusBadge record={r} />
           </div>
 
-          {r.situation.title?.trim() && (
+          {title && (
             <p className="privacy-text text-sm font-semibold text-[var(--text-primary)]">
-              {r.situation.title}
+              {title}
             </p>
           )}
-          <p className="privacy-text line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            {preview}
-          </p>
+          {(thoughtPreview || !title) && (
+            <p className="privacy-text line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {thoughtPreview ?? 'Engin lýsing á aðstæðum enn'}
+            </p>
+          )}
 
           {r.emotions.length > 0 && (
             <div className="pt-0.5">

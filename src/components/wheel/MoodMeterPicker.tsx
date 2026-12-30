@@ -8,6 +8,7 @@ import {
   searchAllEmotions,
   type MoodQuadrantId,
 } from '../../data/emotionWheel';
+import { IntensitySlider } from '../ui/IntensitySlider';
 
 export interface SelectedEmotionItem {
   id: string;
@@ -331,17 +332,13 @@ export function MoodMeterPicker({
                     </button>
                   </div>
                 </div>
-                <input
-                  type="range"
+                <IntensitySlider
                   min={1}
                   max={10}
                   step={1}
                   value={intensity}
-                  aria-label={`Styrkur fyrir ${display.label}`}
-                  onChange={(e) =>
-                    onChangeIntensity(item.id, Number(e.target.value))
-                  }
-                  className="hampa-slider w-full"
+                  ariaLabel={`Styrkur fyrir ${display.label}`}
+                  onChange={(next) => onChangeIntensity(item.id, next)}
                 />
               </div>
             );
