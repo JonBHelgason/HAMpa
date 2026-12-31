@@ -16,6 +16,7 @@ import {
   EmotionPills,
   ThoughtStatusBadge,
 } from '../components/ui/EntryBadges';
+import { WeatherBadge } from '../components/ui/WeatherBadge';
 import { db, ensureSettings, useAppSettings, useHealthCache } from '../db/db';
 import {
   isGitHubSyncConfigured,
@@ -149,10 +150,18 @@ export function HomePage({
           className="hampa-card w-full space-y-2 rounded-[22px] p-4 text-left transition-opacity hover:opacity-90"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-[var(--text-secondary)]">
-              {showDate ? `${formatShortIcelandicDate(r.dateKey)} · ` : ''}
-              {formatTimeOfDay(r.createdAt)}
-            </span>
+            <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+              <span>
+                {showDate ? `${formatShortIcelandicDate(r.dateKey)} · ` : ''}
+                {formatTimeOfDay(r.createdAt)}
+              </span>
+              {r.weather && (
+                <>
+                  <span aria-hidden="true" className="opacity-50">·</span>
+                  <WeatherBadge weather={r.weather} variant="inline" />
+                </>
+              )}
+            </div>
             <ThoughtStatusBadge record={r} />
           </div>
 
@@ -195,10 +204,18 @@ export function HomePage({
         className="hampa-card w-full space-y-2 rounded-[22px] p-4 text-left transition-opacity hover:opacity-90"
       >
         <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-          <span>
-            {showDate ? `${formatShortIcelandicDate(m.dateKey)} · ` : ''}
-            {formatTimeOfDay(m.createdAt)}
-          </span>
+          <div className="flex items-center gap-2">
+            <span>
+              {showDate ? `${formatShortIcelandicDate(m.dateKey)} · ` : ''}
+              {formatTimeOfDay(m.createdAt)}
+            </span>
+            {m.weather && (
+              <>
+                <span aria-hidden="true" className="opacity-50">·</span>
+                <WeatherBadge weather={m.weather} variant="inline" />
+              </>
+            )}
+          </div>
           <span>Líðan</span>
         </div>
 

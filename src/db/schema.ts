@@ -29,6 +29,27 @@ export interface ThoughtGroup {
   balancedThought: string;
 }
 
+export type WeatherCondition =
+  | 'clear'
+  | 'partly_cloudy'
+  | 'cloudy'
+  | 'fog'
+  | 'drizzle'
+  | 'rain'
+  | 'sleet'
+  | 'snow'
+  | 'storm'
+  | 'windy';
+
+export interface WeatherSnapshot {
+  condition: WeatherCondition;
+  tempC: number;
+  windMs?: number;
+  wmoCode?: number;
+  isDay?: boolean;
+  fetchedAt: string;
+}
+
 export interface ThoughtRecord {
   id: string;
   dateKey: string;
@@ -36,6 +57,7 @@ export interface ThoughtRecord {
   updatedAt: string;
   status: ThoughtRecordStatus;
   reappraisalSkipped?: boolean;
+  weather?: WeatherSnapshot;
   situation: {
     title?: string;
     description: string;
@@ -60,6 +82,7 @@ export interface QuickMoodEntry {
   updatedAt: string;
   emotions: QuickMoodEmotion[];
   note: string;
+  weather?: WeatherSnapshot;
 }
 
 export type HabitPeriod = 'morning' | 'evening';
@@ -95,6 +118,7 @@ export interface DiaryEvening {
 export interface DiaryEntry {
   dateKey: string;
   updatedAt: string;
+  weather?: WeatherSnapshot;
   morning?: DiaryMorning;
   evening?: DiaryEvening;
 }
@@ -142,6 +166,7 @@ export interface AppSettings {
   theme: ThemePreference;
   privacyBlur?: boolean;
   gentleView?: boolean;
+  autoWeather?: boolean;
   customTags: string[];
   hiddenDefaultTags: string[];
   groupedCustomTags?: TagGroupMap;

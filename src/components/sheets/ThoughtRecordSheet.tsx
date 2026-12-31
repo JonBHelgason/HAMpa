@@ -20,10 +20,12 @@ import {
   createId,
   recalculateStatus,
 } from '../../domain/thoughtRecord';
+import { fetchCurrentWeather } from '../../domain/weather';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DistortionIcon } from '../ui/DistortionIcon';
 import { IntensitySlider } from '../ui/IntensitySlider';
+import { WeatherBadge } from '../ui/WeatherBadge';
 import { MoodMeterPicker } from '../wheel/MoodMeterPicker';
 
 export type ThoughtSheetMode = 'catch' | 'reappraise';
@@ -83,6 +85,7 @@ export function ThoughtRecordSheet({
   onSaved,
 }: ThoughtRecordSheetProps) {
   const settings = useAppSettings();
+  const autoWeather = settings.autoWeather !== false;
   const visibleTags = useMemo(() => getVisibleTags(settings), [settings]);
 
   const [loaded, setLoaded] = useState(false);
@@ -101,16 +104,24 @@ export function ThoughtRecordSheet({
     setMode(initialMode);
     setShowDatePicker(false);
     setErrorMsg(null);
+    let active = true;
     if (!recordId) {
       const fresh = makeInitialRecord(initialDateKey);
       setRecord(fresh);
       setShowTags(false);
       setShowAllDistortions(false);
       setLoaded(true);
-      return;
+      if (autoWeather && fresh.dateKey === toDateKey()) {
+        fetchCurrentWeather().then((weather) => {
+          if (!active || !weather) return;
+          setRecord((prev) => (prev.weather ? prev : { ...prev, weather }));
+        });
+      }
+      return () => {
+        active = false;
+      };
     }
     setLoaded(false);
-    let active = true;
     db.thoughtRecords.get(recordId).then((existing) => {
       if (!active) return;
       if (existing) {
@@ -143,7 +154,7 @@ export function ThoughtRecordSheet({
     return () => {
       active = false;
     };
-  }, [open, recordId, initialMode, initialDateKey]);
+  }, [open, recordId, initialMode, initialDateKey, autoWeather]);
 
   const primaryGroup = record.thoughtGroups[0];
   const primaryThoughtText = record.thoughts
@@ -372,20 +383,34 @@ export function ThoughtRecordSheet({
           </p>
         ) : mode === 'catch' ? (
           <div className="space-y-4">
-            {/* Compact Timestamp + Optional Delete */}
-            <div className="-mt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setShowDatePicker((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
-              >
-                <span>{timestampLabel}</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${
-                    showDatePicker ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
+            {/* Compact Timestamp + Weather + Optional Delete */}
+            <div className="-mt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDatePicker((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                >
+                  <span>{timestampLabel}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      showDatePicker ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {record.weather && (
+                  <WeatherBadge
+                    weather={record.weather}
+                    variant="pill"
+                    onRemove={() =>
+                      setRecord((prev) => ({
+                        ...prev,
+                        weather: undefined,
+                      }))
+                    }
+                  />
+                )}
+              </div>
               {recordId && (
                 <button
                   type="button"

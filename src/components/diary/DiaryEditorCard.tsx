@@ -23,6 +23,7 @@ import type {
   EveningHabitDef,
   HabitPeriod,
   LevelRating,
+  WeatherSnapshot,
 } from '../../db/schema';
 import { toDateKey } from '../../domain/dates';
 import {
@@ -31,6 +32,8 @@ import {
   resolveHabitDayStatus,
 } from '../../domain/habits';
 import { type DaySection, getDefaultDaySection } from '../../domain/theme';
+import { fetchCurrentWeather } from '../../domain/weather';
+import { WeatherBadge } from '../ui/WeatherBadge';
 
 interface DiaryEditorCardProps {
   dateKey: string;
@@ -105,6 +108,24 @@ export function DiaryEditorCard({
   const latestRef = useRef<DiaryEntry>(entry);
   const persistedRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const todayWeatherRef = useRef<WeatherSnapshot | null>(null);
+
+  const autoWeather = settings.autoWeather !== false;
+
+  useEffect(() => {
+    if (!loaded || !autoWeather || dateKey !== toDateKey() || entry.weather) {
+      return;
+    }
+    let active = true;
+    fetchCurrentWeather().then((w) => {
+      if (active && w) {
+        todayWeatherRef.current = w;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loaded, autoWeather, dateKey, entry.weather]);
 
   useEffect(() => {
     if (initialSection && controlledSection === undefined) {
@@ -208,8 +229,15 @@ export function DiaryEditorCard({
   const updateEntry = useCallback(
     (updater: (prev: DiaryEntry) => DiaryEntry, immediate = false) => {
       setEntry((prev) => {
+        const updated = updater(prev);
+        const weather =
+          updated.weather ??
+          (autoWeather && dateKey === toDateKey() && todayWeatherRef.current
+            ? todayWeatherRef.current
+            : undefined);
         const next: DiaryEntry = {
-          ...updater(prev),
+          ...updated,
+          ...(weather ? { weather } : {}),
           dateKey,
           updatedAt: new Date().toISOString(),
         };
@@ -217,7 +245,7 @@ export function DiaryEditorCard({
         return next;
       });
     },
-    [dateKey, scheduleSave],
+    [autoWeather, dateKey, scheduleSave],
   );
 
   const garminDay = cache.garmin[dateKey];
@@ -461,9 +489,14 @@ export function DiaryEditorCard({
       {/* Header + Segmented Switch */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            {title}
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              {title}
+            </h2>
+            {entry.weather && (
+              <WeatherBadge weather={entry.weather} variant="inline" />
+            )}
+          </div>
           <p className="text-xs text-[var(--text-secondary)]">
             {currentHabitRows.length > 0
               ? `${doneCount} af ${currentHabitRows.length} venjum`

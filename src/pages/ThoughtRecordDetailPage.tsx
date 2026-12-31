@@ -7,6 +7,7 @@ import {
   EmotionPills,
   ThoughtStatusBadge,
 } from '../components/ui/EntryBadges';
+import { WeatherBadge } from '../components/ui/WeatherBadge';
 import { getDistortionById } from '../data/distortions';
 import { resolveEmotionDisplay } from '../data/emotionWheel';
 import { GUIDING_PROMPTS } from '../data/prompts';
@@ -92,10 +93,15 @@ export function ThoughtRecordDetailPage({
         </div>
       </header>
 
-      {/* Date & Status */}
+      {/* Date, Weather & Status */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-medium text-[var(--text-secondary)]">
-          {formatIcelandicDate(record.dateKey)} · kl. {formatTimeOfDay(record.createdAt)}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-xs font-medium text-[var(--text-secondary)]">
+            {formatIcelandicDate(record.dateKey)} · kl. {formatTimeOfDay(record.createdAt)}
+          </div>
+          {record.weather && (
+            <WeatherBadge weather={record.weather} variant="detailed" />
+          )}
         </div>
         <ThoughtStatusBadge record={record} />
       </div>

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Cloud,
+  CloudSun,
   Download,
   Eye,
   FileText,
@@ -667,6 +668,32 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
                     await saveSettingsAndSync({
                       ...current,
                       gentleView: e.target.checked,
+                    });
+                  }}
+                  className="h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between gap-3 py-3">
+                <div className="flex items-start gap-2.5">
+                  <CloudSun className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Sjálfvirkt veður við skráningu
+                    </div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      Skráir núverandi veður sjálfkrafa (Open-Meteo) við nýjar færslur.
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoWeather !== false}
+                  onChange={async (e) => {
+                    const current = await ensureSettings();
+                    await saveSettingsAndSync({
+                      ...current,
+                      autoWeather: e.target.checked,
                     });
                   }}
                   className="h-4 w-4 shrink-0 rounded accent-[var(--accent)]"

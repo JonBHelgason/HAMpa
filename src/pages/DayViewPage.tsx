@@ -13,6 +13,7 @@ import {
   getLatestWeightForDay,
   ThoughtStatusBadge,
 } from '../components/ui/EntryBadges';
+import { WeatherBadge } from '../components/ui/WeatherBadge';
 import { LEVEL_LABELS } from '../data/defaults';
 import { db, useAppSettings, useHealthCache } from '../db/db';
 import { computeDayEmotionBlend } from '../domain/calendar';
@@ -78,20 +79,30 @@ export function DayViewPage({
     })),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+  const firstEntryWeather = combined
+    .map((item) =>
+      item.kind === 'thought' ? item.record.weather : item.entry.weather,
+    )
+    .find((w) => w !== undefined);
+  const dayWeather = diary?.weather ?? firstEntryWeather;
+
   return (
     <div className="page-shell mx-auto max-w-2xl space-y-5 px-4 pt-4">
-      <header className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label="Til baka"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:opacity-85"
-        >
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <h1 className="font-editorial text-xl font-normal text-[var(--text-primary)]">
-          {formatIcelandicDate(dateKey)}
-        </h1>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Til baka"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:opacity-85"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+          <h1 className="font-editorial text-xl font-normal text-[var(--text-primary)]">
+            {formatIcelandicDate(dateKey)}
+          </h1>
+        </div>
+        {dayWeather && <WeatherBadge weather={dayWeather} variant="detailed" />}
       </header>
 
       {/* Large Emotion Ring */}
@@ -303,9 +314,17 @@ export function DayViewPage({
                   className="w-full space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[var(--text-secondary)]">
-                      Hugsanaskráning · kl. {formatTimeOfDay(r.createdAt)}
-                    </span>
+                    <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+                      <span>
+                        Hugsanaskráning · kl. {formatTimeOfDay(r.createdAt)}
+                      </span>
+                      {r.weather && (
+                        <>
+                          <span aria-hidden="true" className="opacity-50">·</span>
+                          <WeatherBadge weather={r.weather} variant="inline" />
+                        </>
+                      )}
+                    </div>
                     <ThoughtStatusBadge record={r} />
                   </div>
                   {title && (
@@ -339,8 +358,16 @@ export function DayViewPage({
                 onClick={() => onOpenQuickMood(m.id)}
                 className="w-full space-y-2 rounded-2xl border bg-[var(--bg-surface)] p-3.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
               >
-                <div className="text-xs font-medium text-[var(--text-secondary)]">
-                  Líðanskráning · kl. {formatTimeOfDay(m.createdAt)}
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+                  <span>
+                    Líðanskráning · kl. {formatTimeOfDay(m.createdAt)}
+                  </span>
+                  {m.weather && (
+                    <>
+                      <span aria-hidden="true" className="opacity-50">·</span>
+                      <WeatherBadge weather={m.weather} variant="inline" />
+                    </>
+                  )}
                 </div>
                 <EmotionPills emotions={m.emotions} />
                 {m.note && (

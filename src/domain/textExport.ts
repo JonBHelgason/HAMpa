@@ -13,6 +13,7 @@ import type {
   WeightEntry,
 } from '../db/schema';
 import { formatIcelandicDate, formatTimeOfDay } from './dates';
+import { formatWeatherSummary } from './weather';
 
 export interface TextExportInput {
   fromDateKey: string;
@@ -121,6 +122,9 @@ export function buildTextExport(input: TextExportInput): string {
       lines.push(
         `\n[${formatIcelandicDate(rec.dateKey)} kl. ${formatTimeOfDay(rec.createdAt)}] (${statusLabel})`,
       );
+      if (rec.weather) {
+        lines.push(`Veður: ${formatWeatherSummary(rec.weather)}`);
+      }
       if (rec.situation.title?.trim()) {
         lines.push(`Titill: ${rec.situation.title.trim()}`);
       }
@@ -193,8 +197,11 @@ export function buildTextExport(input: TextExportInput): string {
             `${resolveEmotionDisplay(e.emotionId).label} (${normalizeIntensityTo10(e.intensity)}/10)`,
         )
         .join(', ');
+      const weatherPart = m.weather
+        ? ` [${formatWeatherSummary(m.weather)}]`
+        : '';
       lines.push(
-        `[${formatIcelandicDate(m.dateKey)} kl. ${formatTimeOfDay(m.createdAt)}] ${ems}${
+        `[${formatIcelandicDate(m.dateKey)} kl. ${formatTimeOfDay(m.createdAt)}]${weatherPart} ${ems}${
           m.note.trim() ? ` — ${m.note.trim()}` : ''
         }`,
       );
@@ -206,7 +213,11 @@ export function buildTextExport(input: TextExportInput): string {
     lines.push('DAGBÓK');
     lines.push('-'.repeat(30));
     for (const d of diary) {
-      lines.push(`\n${formatIcelandicDate(d.dateKey)}`);
+      lines.push(
+        `\n${formatIcelandicDate(d.dateKey)}${
+          d.weather ? ` (${formatWeatherSummary(d.weather)})` : ''
+        }`,
+      );
       if (d.morning) {
         const parts: string[] = [];
         if (d.morning.energy) parts.push(`Orka: ${d.morning.energy}/5`);

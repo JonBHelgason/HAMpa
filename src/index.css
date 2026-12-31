@@ -20,6 +20,13 @@
     --danger-soft: #faeaea;
     --shadow-card: 0 2px 10px rgba(37, 33, 29, 0.045), 0 1px 2px rgba(37, 33, 29, 0.03);
     --nav-bg: rgba(255, 253, 249, 0.9);
+    --weather-sun: #b38338;
+    --weather-night: #636c87;
+    --weather-cloud: #7b7268;
+    --weather-rain: #4e6f82;
+    --weather-snow: #5f7c91;
+    --weather-storm: #a3623d;
+    --weather-wind: #4f705e;
     color-scheme: light;
   }
 
@@ -42,6 +49,13 @@
     --danger-soft: #362020;
     --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
     --nav-bg: rgba(31, 28, 25, 0.92);
+    --weather-sun: #d9ac62;
+    --weather-night: #9aa4c4;
+    --weather-cloud: #a89f95;
+    --weather-rain: #82a9bd;
+    --weather-snow: #9cb9cf;
+    --weather-storm: #d49068;
+    --weather-wind: #89b39c;
     color-scheme: dark;
   }
 

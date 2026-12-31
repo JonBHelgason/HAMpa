@@ -1,7 +1,7 @@
 import { ArrowRightCircle, ChevronDown, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { normalizeIntensityTo10 } from '../../data/emotionWheel';
-import { db, makeTombstoneId, recordDeletion } from '../../db/db';
+import { db, makeTombstoneId, recordDeletion, useAppSettings } from '../../db/db';
 import { scheduleAutoSync } from '../../db/githubSync';
 import type { QuickMoodEntry, ThoughtRecord } from '../../db/schema';
 import {
@@ -11,8 +11,10 @@ import {
   toLocalDatetimeValue,
 } from '../../domain/dates';
 import { createEmptyThoughtRecord, createId } from '../../domain/thoughtRecord';
+import { fetchCurrentWeather } from '../../domain/weather';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { WeatherBadge } from '../ui/WeatherBadge';
 import { MoodMeterPicker } from '../wheel/MoodMeterPicker';
 
 interface QuickMoodSheetProps {
@@ -50,6 +52,8 @@ export function QuickMoodSheet({
   onSaved,
   onConvertToThought,
 }: QuickMoodSheetProps) {
+  const settings = useAppSettings();
+  const autoWeather = settings.autoWeather !== false;
   const [loaded, setLoaded] = useState(false);
   const [entry, setEntry] = useState<QuickMoodEntry>(() =>
     makeInitialEntry(initialDateKey),
@@ -62,13 +66,22 @@ export function QuickMoodSheet({
     if (!open) return;
     setShowDatePicker(false);
     setErrorMsg(null);
+    let active = true;
     if (!entryId) {
-      setEntry(makeInitialEntry(initialDateKey));
+      const fresh = makeInitialEntry(initialDateKey);
+      setEntry(fresh);
       setLoaded(true);
-      return;
+      if (autoWeather && fresh.dateKey === toDateKey()) {
+        fetchCurrentWeather().then((weather) => {
+          if (!active || !weather) return;
+          setEntry((prev) => (prev.weather ? prev : { ...prev, weather }));
+        });
+      }
+      return () => {
+        active = false;
+      };
     }
     setLoaded(false);
-    let active = true;
     db.quickMoods.get(entryId).then((existing) => {
       if (!active) return;
       if (existing) {
@@ -87,7 +100,7 @@ export function QuickMoodSheet({
     return () => {
       active = false;
     };
-  }, [open, entryId, initialDateKey]);
+  }, [open, entryId, initialDateKey, autoWeather]);
 
   const handleToggleEmotion = (emotionId: string) => {
     setErrorMsg(null);
@@ -157,6 +170,7 @@ export function QuickMoodSheet({
       createdAt: entry.createdAt,
       updatedAt: nowIso,
       status: 'draft',
+      ...(entry.weather ? { weather: entry.weather } : {}),
       situation: {
         description: entry.note.trim(),
         tags: [],
@@ -217,19 +231,34 @@ export function QuickMoodSheet({
           </p>
         ) : (
           <div className="space-y-4">
-            <div className="-mt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setShowDatePicker((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
-              >
-                <span>{timestampLabel}</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${
-                    showDatePicker ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
+            <div className="-mt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDatePicker((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                >
+                  <span>{timestampLabel}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      showDatePicker ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {entry.weather && (
+                  <WeatherBadge
+                    weather={entry.weather}
+                    variant="pill"
+                    onRemove={() =>
+                      setEntry((prev) => ({
+                        ...prev,
+                        weather: undefined,
+                        updatedAt: new Date().toISOString(),
+                      }))
+                    }
+                  />
+                )}
+              </div>
               {entryId && (
                 <button
                   type="button"
