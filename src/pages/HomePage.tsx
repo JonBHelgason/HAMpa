@@ -28,6 +28,7 @@ import {
   formatIcelandicDate,
   formatShortIcelandicDate,
   formatTimeOfDay,
+  getLogicalTodayKey,
   getWeekDateKeys,
   parseDateKey,
   toDateKey,
@@ -40,6 +41,7 @@ import {
 } from '../domain/thoughtRecord';
 
 interface HomePageProps {
+  todayKey?: string;
   diarySection?: DaySection;
   onChangeDiarySection?: (section: DaySection) => void;
   onOpenThoughtRecordDetail: (id: string) => void;
@@ -60,6 +62,7 @@ function getGreeting(): string {
 }
 
 export function HomePage({
+  todayKey: todayKeyProp,
   diarySection,
   onChangeDiarySection,
   onOpenThoughtRecordDetail,
@@ -91,7 +94,8 @@ export function HomePage({
   const [pendingSheetOpen, setPendingSheetOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const todayKey = toDateKey();
+  const todayKey = todayKeyProp ?? getLogicalTodayKey();
+  const calendarTodayKey = toDateKey();
   const weekKeys = useMemo(() => getWeekDateKeys(todayKey), [todayKey]);
   const diarySet = useMemo(
     () => new Set(diaryEntries.map((d) => d.dateKey)),
@@ -106,7 +110,24 @@ export function HomePage({
     })[0];
   }, [cache.summaries]);
 
-  const grouped = groupHomeEntries(thoughtRecords, quickMoods);
+  const grouped = groupHomeEntries(
+    thoughtRecords,
+    quickMoods,
+    parseDateKey(todayKey),
+  );
+  const todayEntries = useMemo(() => {
+    if (calendarTodayKey === todayKey) return grouped.today;
+    const postMidnight = groupHomeEntries(
+      thoughtRecords,
+      quickMoods,
+      parseDateKey(calendarTodayKey),
+    ).today;
+    return [...postMidnight, ...grouped.today].sort((a, b) => {
+      const ta = a.kind === 'thought' ? a.record.createdAt : a.entry.createdAt;
+      const tb = b.kind === 'thought' ? b.record.createdAt : b.entry.createdAt;
+      return tb.localeCompare(ta);
+    });
+  }, [calendarTodayKey, todayKey, grouped.today, thoughtRecords, quickMoods]);
   const syncReady = isGitHubSyncConfigured(settings);
   const privacyBlur = Boolean(settings.privacyBlur);
   const gentleView = Boolean(settings.gentleView);
@@ -439,9 +460,9 @@ export function HomePage({
           </button>
         </div>
 
-        {grouped.today.length > 0 ? (
+        {todayEntries.length > 0 ? (
           <div className="space-y-2.5">
-            {grouped.today.map((item) => renderEntryCard(item, false))}
+            {todayEntries.map((item) => renderEntryCard(item, false))}
           </div>
         ) : (
           <div className="hampa-card rounded-[24px] px-6 py-7 text-center">

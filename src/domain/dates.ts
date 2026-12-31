@@ -45,6 +45,19 @@ export function toDateKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Logical "today" for the daily rhythm (05:00–04:59).
+ * Between 00:00 and 04:59, returns the previous calendar day so late-night
+ * evening check-ins still belong to the evening before midnight.
+ */
+export function getLogicalTodayKey(now: Date = new Date()): string {
+  const d = new Date(now);
+  if (d.getHours() < 5) {
+    d.setDate(d.getDate() - 1);
+  }
+  return toDateKey(d);
+}
+
 export function parseDateKey(dateKey: string): Date {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
   if (!match) return new Date(NaN);

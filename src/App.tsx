@@ -14,7 +14,7 @@ import {
   pullHampaData,
   scheduleAutoSync,
 } from './db/githubSync';
-import { toDateKey } from './domain/dates';
+import { getLogicalTodayKey, toDateKey } from './domain/dates';
 import {
   applyTheme,
   type DaySection,
@@ -80,6 +80,9 @@ export function App() {
   const [homeSection, setHomeSection] = useState<DaySection>(() =>
     getDefaultDaySection(),
   );
+  const [logicalTodayKey, setLogicalTodayKey] = useState<string>(() =>
+    getLogicalTodayKey(),
+  );
   const lastAutoSectionRef = useRef<DaySection>(getDefaultDaySection());
 
   const settings = useAppSettings();
@@ -98,6 +101,8 @@ export function App() {
         lastAutoSectionRef.current = next;
         setHomeSection(next);
       }
+      const nextToday = getLogicalTodayKey();
+      setLogicalTodayKey((prev) => (prev === nextToday ? prev : nextToday));
     };
     const interval = window.setInterval(syncAutoSection, 60_000);
     const onVisibility = () => {
@@ -230,6 +235,7 @@ export function App() {
       <main>
         {route.view === 'home' && (
           <HomePage
+            todayKey={logicalTodayKey}
             diarySection={homeSection}
             onChangeDiarySection={setHomeSection}
             onOpenThoughtRecordDetail={openThoughtRecordDetail}

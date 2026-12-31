@@ -25,7 +25,7 @@ import type {
   LevelRating,
   WeatherSnapshot,
 } from '../../db/schema';
-import { toDateKey } from '../../domain/dates';
+import { getLogicalTodayKey } from '../../domain/dates';
 import {
   computeHabitStrength,
   getHabitPeriod,
@@ -249,7 +249,7 @@ export function DiaryEditorCard({
   );
 
   const garminDay = cache.garmin[dateKey];
-  const todayKey = toDateKey();
+  const todayKey = getLogicalTodayKey();
   const gentleView = Boolean(settings.gentleView);
 
   const buildHabitRows = useCallback(

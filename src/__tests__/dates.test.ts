@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatIcelandicDate,
   formatRelativeAge,
+  getLogicalTodayKey,
   getMondayOfWeek,
   getMonthGrid,
   parseDateKey,
@@ -11,6 +12,16 @@ import {
 } from '../domain/dates';
 
 describe('dates', () => {
+  it('computes logical todayKey using 05:00–04:59 daily rhythm', () => {
+    expect(getLogicalTodayKey(new Date(2026, 11, 30, 23, 59))).toBe('2026-12-30');
+    expect(getLogicalTodayKey(new Date(2026, 11, 31, 0, 0))).toBe('2026-12-30');
+    expect(getLogicalTodayKey(new Date(2026, 11, 31, 0, 50))).toBe('2026-12-30');
+    expect(getLogicalTodayKey(new Date(2026, 11, 31, 4, 59))).toBe('2026-12-30');
+    expect(getLogicalTodayKey(new Date(2026, 11, 31, 5, 0))).toBe('2026-12-31');
+    // Handles year rollback across midnight on Jan 1
+    expect(getLogicalTodayKey(new Date(2027, 0, 1, 0, 30))).toBe('2026-12-31');
+  });
+
   it('anchors parseDateKey at local noon and rejects invalid dates', () => {
     const valid = parseDateKey('2026-12-24');
     expect(valid.getFullYear()).toBe(2026);
