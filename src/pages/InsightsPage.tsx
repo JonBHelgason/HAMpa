@@ -15,6 +15,7 @@ import {
   type HealthKpiMetric,
   type HealthTimeframe,
 } from '../components/charts/HealthCharts';
+import { DistortionIcon } from '../components/ui/DistortionIcon';
 import { db, useAppSettings, useHealthCache } from '../db/db';
 import {
   isGitHubSyncConfigured,
@@ -768,10 +769,11 @@ export function InsightsPage({
               <div className="divide-y">
                 {distortionPatterns.map((d) => (
                   <div key={d.distortionId} className="flex items-center justify-between gap-3 py-2.5">
-                    <span className="text-sm font-medium text-[var(--text-primary)]">
-                      {d.name}
+                    <span className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-[var(--text-primary)]">
+                      <DistortionIcon distortionId={d.distortionId} size="sm" />
+                      <span className="truncate">{d.name}</span>
                     </span>
-                    <span className="text-xs tabular-nums text-[var(--text-secondary)]">
+                    <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">
                       {d.count}× · {d.percentage}%
                     </span>
                   </div>

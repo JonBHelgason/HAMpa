@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { DistortionIcon } from '../components/ui/DistortionIcon';
 import {
   EmotionPills,
   ThoughtStatusBadge,
@@ -219,9 +220,10 @@ export function ThoughtRecordDetailPage({
                     {group.distortionIds.map((id) => (
                       <span
                         key={id}
-                        className="rounded-full border bg-[var(--bg-page)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                        className="inline-flex items-center gap-1.5 rounded-full border bg-[var(--bg-page)] py-0.5 pl-1 pr-2.5 text-[11px] font-medium text-[var(--text-secondary)]"
                       >
-                        {getDistortionById(id)?.name ?? id}
+                        <DistortionIcon distortionId={id} size="xs" />
+                        <span>{getDistortionById(id)?.name ?? id}</span>
                       </span>
                     ))}
                   </div>

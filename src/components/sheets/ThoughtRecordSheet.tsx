@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { COGNITIVE_DISTORTIONS } from '../../data/distortions';
+import { COGNITIVE_DISTORTIONS, getDistortionById } from '../../data/distortions';
 import {
   normalizeIntensityTo10,
   resolveEmotionDisplay,
@@ -22,6 +22,7 @@ import {
 } from '../../domain/thoughtRecord';
 import { BottomSheet } from '../ui/BottomSheet';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { DistortionIcon } from '../ui/DistortionIcon';
 import { IntensitySlider } from '../ui/IntensitySlider';
 import { MoodMeterPicker } from '../wheel/MoodMeterPicker';
 
@@ -344,10 +345,14 @@ export function ThoughtRecordSheet({
     record.dateKey === toDateKey() ? 'Í dag' : formatShortIcelandicDate(record.dateKey)
   } · ${formatTimeOfDay(record.createdAt)}`;
 
-  const displayedDistortions = showAllDistortions
-    ? COGNITIVE_DISTORTIONS
-    : COGNITIVE_DISTORTIONS.slice(0, TOP_DISTORTIONS_COUNT);
   const selectedDistortions = primaryGroup?.distortionIds ?? [];
+  const selectedLegacyDistortions = selectedDistortions
+    .filter((id) => !COGNITIVE_DISTORTIONS.some((d) => d.id === id))
+    .map((id) => getDistortionById(id))
+    .filter((d): d is NonNullable<typeof d> => Boolean(d));
+  const displayedDistortions = showAllDistortions
+    ? [...COGNITIVE_DISTORTIONS, ...selectedLegacyDistortions]
+    : COGNITIVE_DISTORTIONS.slice(0, TOP_DISTORTIONS_COUNT);
   const balancedValue =
     primaryGroup?.balancedThought || primaryGroup?.promptAnswers.ljos || '';
 
@@ -542,7 +547,7 @@ export function ThoughtRecordSheet({
               </p>
             </div>
 
-            {/* Cognitive Distortions Checklist (5 common + Show all 13) */}
+            {/* Cognitive Distortions Checklist (5 common + Show all 10) */}
             <div className="space-y-2">
               <div className="text-xs font-semibold text-[var(--text-primary)]">
                 Hugsanavillur (veldu ef á við)
@@ -555,18 +560,16 @@ export function ThoughtRecordSheet({
                       key={d.id}
                       type="button"
                       onClick={() => handleToggleDistortion(d.id)}
-                      className="flex w-full items-start gap-3 p-3 text-left transition-opacity hover:opacity-85"
+                      className={`flex w-full items-start gap-3 p-3 text-left transition-colors hover:opacity-90 ${
+                        active ? 'bg-[var(--accent-soft)]/45' : ''
+                      }`}
                     >
-                      <span
-                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
-                            : 'border-[var(--border-strong)] bg-transparent text-transparent'
-                        }`}
-                      >
-                        <Check className="h-3 w-3" strokeWidth={2.8} />
-                      </span>
-                      <div className="min-w-0">
+                      <DistortionIcon
+                        distortionId={d.id}
+                        size="md"
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-[var(--text-primary)]">
                           {d.name}
                         </div>
@@ -574,6 +577,15 @@ export function ThoughtRecordSheet({
                           {d.shortDescription}
                         </div>
                       </div>
+                      <span
+                        className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]'
+                            : 'border-[var(--border-strong)] bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" strokeWidth={2.8} />
+                      </span>
                     </button>
                   );
                 })}
